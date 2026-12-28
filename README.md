@@ -2,7 +2,7 @@
 
 Một app cho Windows 11 thay taskbar, bảng thông báo, công cụ chụp màn hình và Task Manager. Viết bằng Rust, gọi thẳng Windows, giao diện tiếng Việt.
 
-Sau khi cài, app hiện trong Windows với tên **Thanh riêng**. App không sửa file nào của Windows. Tắt app thì taskbar cũ hiện lại.
+App không sửa file nào của Windows. Tắt app thì taskbar cũ hiện lại.
 
 ![Bảng thông báo, lịch âm dương và nút chỉnh nhanh](anh/bang.png)
 
@@ -25,7 +25,7 @@ Sau khi cài, app hiện trong Windows với tên **Thanh riêng**. App không s
 
 Cần Windows 11 bản 64-bit. Mới thử trên một máy, một màn hình.
 
-Gỡ như app thường trong Settings của Windows. Nếu mất taskbar mà app không chạy, mở **Thanh riêng - trả lại taskbar Windows** trong menu Start.
+Gỡ như app thường trong Settings của Windows. Nếu mất taskbar mà app không chạy, mở **HM-taskbar - trả lại taskbar Windows** trong menu Start.
 
 ## Quyền admin
 

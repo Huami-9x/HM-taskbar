@@ -1,4 +1,4 @@
-﻿Thanh riêng: phần mềm viết riêng, có dùng lại mã và dữ liệu của các dự án mã mở dưới đây.
+﻿HM-taskbar: giấy phép MIT, Copyright (c) 2026 Huami-9x. App có dùng lại mã và dữ liệu của các dự án mã mở dưới đây.
 Smooth, Argus và WinRust chỉ được tham khảo ý tưởng, không có dòng mã nào của họ trong app này.
 
 ========================================================================

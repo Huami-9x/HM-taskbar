@@ -4,9 +4,9 @@ Unicode true
 !include x64.nsh
 !include FileFunc.nsh
 !ifndef BAN
-  !define BAN "0.3.0"
+  !define BAN "0.3.1"
 !endif
-!define TEN "Thanh riêng"
+!define TEN "HM-taskbar"
 !define GO "Software\Microsoft\Windows\CurrentVersion\Uninstall\ThanhRieng"
 !define NGUON "..\target\release"
 
@@ -20,7 +20,7 @@ BrandingText "${TEN} ${BAN}"
 !define MUI_ICON "icon.ico"
 !define MUI_UNICON "icon.ico"
 !define MUI_WELCOMEFINISHPAGE_BITMAP "ben-trai.bmp"
-!define MUI_WELCOMEPAGE_TEXT "Thanh riêng thay taskbar, thông báo, công cụ chụp màn hình và Task Manager. App không sửa file nào của Windows. Tắt app thì taskbar cũ hiện lại.$\r$\n$\r$\nNên tắt PixelPerch, Venu và Argus trước, vì các app này cũng ẩn taskbar và thông báo.$\r$\n$\r$\nCài xong, bấm chuột phải vào thanh rồi chọn Cài đặt để đổi bố cục, màu và bật khởi động cùng Windows."
+!define MUI_WELCOMEPAGE_TEXT "${TEN} thay taskbar, thông báo, công cụ chụp màn hình và Task Manager. App không sửa file nào của Windows. Tắt app thì taskbar cũ hiện lại.$\r$\n$\r$\nNên tắt PixelPerch, Venu và Argus trước, vì các app này cũng ẩn taskbar và thông báo.$\r$\n$\r$\nCài xong, bấm chuột phải vào thanh rồi chọn Cài đặt để đổi bố cục, màu và bật khởi động cùng Windows."
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_RUN "$INSTDIR\thanh-rieng.exe"
@@ -69,6 +69,9 @@ Section
   File "${NGUON}\thanh-rieng-may.exe"
   File "GIAY-PHEP.txt"
   WriteUninstaller "$INSTDIR\go-cai-dat.exe"
+  ; Trước 0.3.1 app tên là Thanh riêng.
+  Delete "$SMPROGRAMS\Thanh riêng.lnk"
+  Delete "$SMPROGRAMS\Thanh riêng - trả lại taskbar Windows.lnk"
   CreateShortcut "$SMPROGRAMS\${TEN}.lnk" "$INSTDIR\thanh-rieng.exe"
   CreateShortcut "$SMPROGRAMS\${TEN} - trả lại taskbar Windows.lnk" "$INSTDIR\thanh-rieng-canh.exe"
   WriteRegStr HKCU "${GO}" "DisplayName" "${TEN}"

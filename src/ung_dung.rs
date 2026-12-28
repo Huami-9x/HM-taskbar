@@ -528,7 +528,7 @@ pub fn mo_app(muc: String) {
     std::thread::spawn(move || {
         let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
         if !mo(&muc) {
-            unsafe { MessageBoxW(None, &HSTRING::from(format!("Không mở được:\n{muc}")), w!("Thanh riêng"), MB_ICONWARNING) };
+            unsafe { MessageBoxW(None, &HSTRING::from(format!("Không mở được:\n{muc}")), w!("HM-taskbar"), MB_ICONWARNING) };
         }
     });
 }

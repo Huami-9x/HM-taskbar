@@ -887,7 +887,7 @@ fn mo_quan_ly() {
             return;
         }
         if let Err(e) = std::process::Command::new(quyen::ban_goc()).arg(quyen::TRANG).spawn() {
-            unsafe { MessageBoxW(None, &HSTRING::from(format!("Không mở được thanh-rieng-may.exe: {e}")), w!("Thanh riêng"), MB_ICONWARNING) };
+            unsafe { MessageBoxW(None, &HSTRING::from(format!("Không mở được thanh-rieng-may.exe: {e}")), w!("HM-taskbar"), MB_ICONWARNING) };
         }
     });
 }
@@ -1367,8 +1367,8 @@ fn main() -> Result<()> {
             khai(lop, tin);
             CreateWindowExW(WS_EX_LAYERED | co, lop, ten, WS_POPUP, 0, 0, 1, 1, None, None, Some(may_nay), None)
         };
-        let thanh = tao(LOP_THANH, w!("Thanh riêng"), Some(tin_thanh), WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)?;
-        let cai_dat = tao(LOP_CAI_DAT, w!("Cài đặt thanh riêng"), Some(tin_cai_dat), WS_EX_APPWINDOW)?;
+        let thanh = tao(LOP_THANH, w!("HM-taskbar"), Some(tin_thanh), WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)?;
+        let cai_dat = tao(LOP_CAI_DAT, w!("Cài đặt HM-taskbar"), Some(tin_cai_dat), WS_EX_APPWINDOW)?;
         let bang_khay = tao(LOP_KHAY, w!("Icon trong khay"), Some(tin_bang_khay), WS_EX_TOPMOST | WS_EX_TOOLWINDOW)?;
         let goi_y = tao(LOP_GOI_Y, w!(""), Some(tin_goi_y), WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT)?;
 
