@@ -1,0 +1,12 @@
+target/
+chay-thu/
+dong-goi/*.exe
+
+# Ghi chép nội bộ
+.claude/
+.specify/
+mau-giao-dien/
+BAN-GIAO.md
+TIEN-DO.md
+HANDOFF.md
+TASKS.md

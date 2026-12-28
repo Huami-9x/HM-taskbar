@@ -1,0 +1,216 @@
+//! Lựa chọn của người dùng, lưu ở `cai-dat.toml` cạnh file chạy.
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+use windows::core::{PCWSTR, w};
+
+use crate::mau::{self, Bang, HONG, Mau, NEN, Nen};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BoCuc {
+    #[default]
+    #[serde(rename = "mot-thanh")]
+    MotThanh,
+    #[serde(rename = "ba-cum")]
+    BaCum,
+}
+
+/// Viên thuốc lơ lửng dưới mép trên màn hình, hay treo liền vào mép như tai thỏ.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Dang {
+    #[default]
+    VienThuoc,
+    Treo,
+}
+
+/// Viên thuốc làm gì trong một lúc nào đó.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Cach {
+    Hien,
+    /// Thu thành vạch mảnh sát mép trên, đưa chuột lên thì mở ra.
+    Vach,
+    An,
+}
+
+/// Những phần người dùng chọn hiện hay ẩn được. Thứ tự này là thứ tự trong trang Cài đặt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Phan {
+    ThoiTiet,
+    Nhac,
+    Start,
+    Tim,
+    App,
+    Khay,
+    /// Nút kho: những thứ đã chép và ảnh đã chụp. Tắt thì thôi ghi lại.
+    Kho,
+    Cpu,
+    Gpu,
+    Mang,
+    Wifi,
+    Loa,
+    AmLich,
+    Gio,
+    ThongBao,
+    /// Bản cũ ghi "ẩn viên thuốc khi rảnh" ở đây; giờ là `CaiDat::ranh`.
+    Vien,
+    Claude,
+    Codex,
+    Antigravity,
+    DeepSeek,
+    /// Nhớ thông số máy 30 ngày.
+    LichSu,
+}
+
+/// Các khối số trên thanh, chọn được nằm bên trái hay bên phải.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Khoi {
+    Mang,
+    Gpu,
+    /// Hạn mức AI.
+    Ai,
+    Cpu,
+}
+
+/// Theo thứ tự bị bớt đi khi thanh chật.
+pub const KHOI: [Khoi; 4] = [Khoi::Mang, Khoi::Gpu, Khoi::Ai, Khoi::Cpu];
+
+pub const WIN: &str = "windows";
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CaiDat {
+    pub bo_cuc: BoCuc,
+    /// Mã trong `NEN`, hoặc "windows".
+    pub nen: String,
+    /// "#RRGGBB", hoặc "windows".
+    pub nhan: String,
+    /// Tên trong `thoi_tiet::NOI`; trống thì không hỏi thời tiết.
+    pub noi: String,
+    /// Giấu taskbar Windows và đặt thanh vào chỗ đó.
+    pub che_taskbar: bool,
+    /// Hiện thông báo ở viên thuốc và giấu bảng thông báo của Windows.
+    pub thong_bao: bool,
+    /// Phím PrtSc và Win+Shift+S mở thanh chụp của app thay cho Snipping Tool.
+    pub phim_chup: bool,
+    /// Ctrl+Shift+Esc mở trang quản lý máy của app thay cho Task Manager.
+    pub phim_may: bool,
+    /// Đo nhiệt độ CPU bằng tiến trình quyền admin. Chỉ bật khi Windows đã hỏi và người dùng đồng ý.
+    pub nhiet: bool,
+    /// App khác gọi Task Manager thì mở trang quản lý máy. Đúng sai theo registry, xem `quyen::dang_thay`.
+    pub thay_win: bool,
+    /// Tự chạy lúc đăng nhập. Đúng sai theo Task Scheduler, xem `quyen::la_tu_chay`.
+    pub tu_chay: bool,
+    /// Tìm file bằng cách đọc thẳng bảng file của ổ đĩa, cần quyền admin. Tắt thì đi từng thư mục.
+    pub tim_admin: bool,
+    /// Nút Start trên thanh mở menu của app thay cho Start của Windows.
+    pub menu_start: bool,
+    /// App ghim trong menu Start của app, riêng với taskbar. Trống là chưa lấy từ Start của Windows.
+    pub ghim_start: Option<Vec<String>>,
+    /// App ghim trên thanh. Trống là theo taskbar của Windows, tới khi người dùng tự ghim hay bỏ ghim.
+    pub ghim_thanh: Option<Vec<String>>,
+    pub dang: Dang,
+    /// Viên thuốc lúc không có gì mới, lúc có cửa sổ phóng to ở dưới, và lúc có app chiếm cả màn hình.
+    pub ranh: Cach,
+    pub phong_to: Cach,
+    pub toan_man: Cach,
+    /// Những khối số nằm bên trái thanh; không có ở đây là bên phải.
+    pub trai: Vec<Khoi>,
+    /// Icon khay đã kéo ra thanh, theo thứ tự từ trái sang, ghi bằng `khay::Icon::khoa`.
+    pub khay_ngoai: Vec<String>,
+    /// Những phần đã tắt. Ghi phần tắt chứ không ghi phần bật, để bản sau có phần mới thì nó tự hiện.
+    pub an: Vec<Phan>,
+}
+
+impl Default for CaiDat {
+    fn default() -> Self {
+        CaiDat { bo_cuc: BoCuc::MotThanh, nen: "tim".into(), nhan: HONG.chuoi(), noi: String::new(), che_taskbar: true, thong_bao: true, phim_chup: true, phim_may: true, nhiet: false, thay_win: false, tu_chay: false, tim_admin: false, menu_start: false, ghim_start: None, ghim_thanh: None, dang: Dang::VienThuoc, ranh: Cach::Hien, phong_to: Cach::Vach, toan_man: Cach::An, trai: Vec::new(), khay_ngoai: Vec::new(), an: Vec::new() }
+    }
+}
+
+const FILE: &str = "cai-dat.toml";
+
+fn duong() -> PathBuf {
+    std::env::current_exe().unwrap_or_default().with_file_name(FILE)
+}
+
+impl CaiDat {
+    /// File thiếu hoặc hỏng thì dùng mặc định, không ghi đè lên cho tới khi người dùng đổi gì đó.
+    pub fn doc() -> CaiDat {
+        Self::doc_tu(&duong())
+    }
+
+    /// Cài đặt của app có file chạy ở `exe`.
+    #[allow(dead_code)] // chỉ trang quản lý máy dùng
+    pub fn doc_canh(exe: &Path) -> CaiDat {
+        Self::doc_tu(&exe.with_file_name(FILE))
+    }
+
+    fn doc_tu(file: &Path) -> CaiDat {
+        let mut c: CaiDat = std::fs::read_to_string(file).ok().and_then(|t| toml::from_str(&t).ok()).unwrap_or_default();
+        if !c.hien(Phan::Vien) {
+            c.ranh = Cach::An;
+            c.an.retain(|p| *p != Phan::Vien);
+        }
+        c
+    }
+
+    /// Ghi ra file tạm rồi đổi tên, để mất điện giữa chừng không hỏng file cũ.
+    pub fn ghi(&self) -> std::io::Result<()> {
+        let tam = duong().with_extension("tam");
+        std::fs::write(&tam, toml::to_string(self).map_err(std::io::Error::other)?)?;
+        std::fs::rename(tam, duong())
+    }
+
+    pub fn hien(&self, p: Phan) -> bool {
+        !self.an.contains(&p)
+    }
+
+    pub fn nen(&self) -> &'static Nen {
+        let ma = if self.nen == WIN { if windows_sang() { "sang" } else { "toi" } } else { &self.nen };
+        NEN.iter().find(|n| n.ma == ma).unwrap_or(&NEN[3])
+    }
+
+    pub fn bang(&self) -> Bang {
+        let nhan = if self.nhan == WIN { nhan_windows() } else { Mau::tu_chuoi(&self.nhan).unwrap_or(HONG) };
+        mau::bang(self.nen(), nhan)
+    }
+}
+
+fn so_registry(khoa: PCWSTR, ten: PCWSTR) -> Option<u32> {
+    let (mut v, mut n) = (0u32, 4u32);
+    unsafe { RegGetValueW(HKEY_CURRENT_USER, khoa, ten, RRF_RT_REG_DWORD, None, Some((&raw mut v).cast()), Some(&mut n)) }.is_ok().then_some(v)
+}
+
+fn windows_sang() -> bool {
+    so_registry(w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"), w!("SystemUsesLightTheme")) == Some(1)
+}
+
+/// Windows lưu màu theo thứ tự xanh dương, xanh lá, đỏ.
+pub fn nhan_windows() -> Mau {
+    so_registry(w!(r"Software\Microsoft\Windows\DWM"), w!("AccentColor")).map_or(Mau(0x0078D4), |v| Mau((v & 0xFF) << 16 | v & 0xFF00 | v >> 16 & 0xFF))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn doc_ghi_va_gia_tri_la() {
+        let c = CaiDat { bo_cuc: BoCuc::BaCum, nen: "sang".into(), nhan: WIN.into(), noi: "Huế".into(), menu_start: true, ghim_start: Some(vec!["shell:AppsFolder\\a".into()]), ghim_thanh: Some(vec![r"C:\a.lnk".into()]), dang: Dang::Treo, ranh: Cach::Vach, phong_to: Cach::An, toan_man: Cach::Hien, che_taskbar: false, thong_bao: false, phim_chup: false, phim_may: false, nhiet: true, thay_win: true, tu_chay: true, tim_admin: true, trai: vec![Khoi::Cpu, Khoi::Ai], khay_ngoai: vec!["zalo.exe|1".into()], an: vec![Phan::ThoiTiet, Phan::AmLich] };
+        assert_eq!(toml::from_str::<CaiDat>(&toml::to_string(&c).unwrap()).unwrap(), c);
+        assert_eq!(toml::from_str::<CaiDat>("bo_cuc = 'ba-cum'").unwrap(), CaiDat { bo_cuc: BoCuc::BaCum, ..Default::default() });
+        let f = std::env::temp_dir().join("thanh-rieng-cai-dat-cu.toml");
+        std::fs::write(&f, "an = ['vien', 'gio']").unwrap();
+        let cu = CaiDat::doc_tu(&f);
+        std::fs::remove_file(f).unwrap();
+        assert_eq!((cu.ranh, cu.an), (Cach::An, vec![Phan::Gio]), "ban cu tat vien thuoc thi van tat");
+        let la = CaiDat { nen: "khong co".into(), nhan: "do".into(), ..Default::default() };
+        assert_eq!((la.nen().ma, la.bang().dam), ("tim", HONG));
+    }
+}
