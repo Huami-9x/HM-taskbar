@@ -54,4 +54,4 @@ makensis -INPUTCHARSET UTF8 cai-dat.nsi
 
 App có dùng lại mã của [PixelPerch](https://github.com/Rover1218/PixelPerch), [SkyfSnap](https://github.com/SKYF-Solutions/SkyfSnap) (MIT), dữ liệu đọc chữ của Tesseract, và mô-đun của [PawnIO](https://github.com/namazso/PawnIO.Modules) (LGPL). Toàn văn ở [dong-goi/GIAY-PHEP.txt](dong-goi/GIAY-PHEP.txt). Smooth, Argus, [Venu](https://github.com/imnakul/venu---Dynamic-Notch-for-Windows) và WinRust chỉ được tham khảo ý tưởng.
 
-Phần mã riêng của app chưa chọn giấy phép, nên hiện giữ mọi quyền.
+Phần mã riêng của app theo giấy phép [MIT](LICENSE). Các phần lấy từ dự án khác giữ giấy phép của họ.
