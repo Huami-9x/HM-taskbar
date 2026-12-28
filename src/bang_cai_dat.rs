@@ -36,6 +36,8 @@ pub enum Chon {
     Phan(Phan),
     /// Đổi một khối số sang bên kia của thanh.
     Ben(Khoi),
+    /// AI hiện ở vòng tròn trên thanh.
+    VongAi(Phan),
     TimAdmin,
 }
 
@@ -61,6 +63,11 @@ impl Chon {
             Chon::Phan(p) => c.an.retain(|x| *x != p),
             Chon::Ben(n) if c.trai.contains(&n) => c.trai.retain(|x| *x != n),
             Chon::Ben(n) => c.trai.push(n),
+            // Chọn AI đang tắt thì bật nó lên luôn.
+            Chon::VongAi(p) => {
+                c.vong_ai = p;
+                c.an.retain(|x| *x != p);
+            }
             Chon::TimAdmin => c.tim_admin = !c.tim_admin,
             Chon::Dong | Chon::Noi | Chon::Trang(_) => {}
         }
@@ -129,7 +136,12 @@ pub fn ve(k: &mut K, c: &CaiDat, trang: usize, loi: Option<&str>) {
         2 => vien_thuoc(k, c, bo),
         _ => windows(k, c, bo),
     }
-    if let Some(t) = loi.or((trang == 0).then_some("Chữ và nét mảnh tự chỉnh đậm nhạt một chút cho dễ đọc.")) {
+    let ghi = match trang {
+        0 => Some("Chữ và nét mảnh tự chỉnh đậm nhạt một chút cho dễ đọc."),
+        1 => Some("Claude và Codex tự cập nhật. Antigravity và DeepSeek cập nhật khi mở app hoặc khi bạn bấm."),
+        _ => None,
+    };
+    if let Some(t) = loi.or(ghi) {
         k.v.chu(t, o(33.0, 766.0, 658.0, 20.0), 14.0, if loi.is_some() { Net::Dam } else { Net::Thuong }, Can::Trai, if loi.is_some() { m.nhan } else { m.phu });
     }
 }
@@ -200,12 +212,18 @@ fn thanh_phan(k: &mut K, c: &CaiDat, bo: f32) {
         }
     };
     hang(&PHAN, 117.0);
-    hang(&[(Phan::Claude, "Claude Code"), (Phan::Codex, "Codex"), (Phan::Antigravity, "Antigravity"), (Phan::DeepSeek, "DeepSeek (số dư)")], 595.0);
-    muc(k, "Hạn mức AI", 573.0);
-    nut_ben(k, c, Khoi::Ai, 595.0, 547.0, bo);
-    for (i, t) in ["Bấm vào ô AI trên thanh để cập nhật, không tốn token. Rê chuột để xem chi tiết.", "Claude và Codex tự cập nhật. Antigravity và DeepSeek cập nhật khi mở app hoặc khi bạn bấm."].into_iter().enumerate() {
-        k.v.chu(t, o(33.0, 703.0 + i as f32 * 22.0, 658.0, 20.0), 14.0, Net::Thuong, Can::Trai, k.m.phu);
+    hang(&[(Phan::Claude, "Claude Code"), (Phan::Codex, "Codex"), (Phan::Antigravity, "Antigravity"), (Phan::DeepSeek, "DeepSeek (số dư)")], 585.0);
+    muc(k, "Hạn mức AI còn lại", 559.0);
+    nut_ben(k, c, Khoi::Ai, 595.0, 537.0, bo);
+    k.v.chu("Hiện ở vòng tròn", o(33.0, 689.0, 150.0, 44.0), 14.0, Net::Thuong, Can::Trai, k.m.chu);
+    for (i, (p, ten)) in [(Phan::Claude, "Claude Code"), (Phan::Codex, "Codex"), (Phan::Antigravity, "Antigravity")].into_iter().enumerate() {
+        let (n, r) = (Chon::VongAi(p), o(187.0 + i as f32 * 172.0, 689.0, 160.0, 44.0));
+        k.bam(n, r, bo);
+        k.v.vien(r, bo, 1.0, k.m.vien);
+        k.v.chu(ten, o(r.left + 16.0, r.top, 102.0, 44.0), 14.0, Net::Thuong, Can::Trai, k.m.chu);
+        dau_chon(k, c, n, r, bo, o(r.right - 42.0, r.top, 40.0, 44.0));
     }
+    k.v.chu("Bấm vào ô AI trên thanh để cập nhật, không tốn token. Rê chuột để xem chi tiết.", o(33.0, 744.0, 658.0, 20.0), 14.0, Net::Thuong, Can::Trai, k.m.phu);
 }
 
 fn vien_thuoc(k: &mut K, c: &CaiDat, bo: f32) {
@@ -348,7 +366,7 @@ mod tests {
     fn moi_lua_chon_deu_ap_dung_duoc_va_nam_trong_trang() {
         let v = Ve::mo().unwrap();
         let mut c = CaiDat::default();
-        for (trang, so) in [2 + 6 + 2 + 48, 19 + 4, 2 + 3 + 3 + 2, 11].into_iter().enumerate() {
+        for (trang, so) in [2 + 6 + 2 + 48, 19 + 4 + 3, 2 + 3 + 3 + 2, 11].into_iter().enumerate() {
             if trang == 2 {
                 c.bo_cuc = BoCuc::MotThanh;
             }
@@ -366,7 +384,7 @@ mod tests {
                 assert_eq!(toml::from_str::<CaiDat>(&toml::to_string(&c).unwrap()).unwrap(), c);
             }
         }
-        assert_eq!(c.an.len(), 20, "phan nao cung tat duoc");
+        assert_eq!((c.an.len(), c.vong_ai), (20 - 3, Phan::Antigravity), "phan nao cung tat duoc, AI duoc chon cho vong tron thi hien lai");
         c.bo_cuc = BoCuc::BaCum;
         let mut k = Khung::moi(&v, c.bang(), None, None);
         ve(&mut k, &c, 2, None);

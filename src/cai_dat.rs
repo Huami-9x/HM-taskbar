@@ -121,6 +121,8 @@ pub struct CaiDat {
     pub toan_man: Cach,
     /// Những khối số nằm bên trái thanh; không có ở đây là bên phải.
     pub trai: Vec<Khoi>,
+    /// AI hiện ở vòng tròn và dòng đầu của khối hạn mức trên thanh.
+    pub vong_ai: Phan,
     /// Icon khay đã kéo ra thanh, theo thứ tự từ trái sang, ghi bằng `khay::Icon::khoa`.
     pub khay_ngoai: Vec<String>,
     /// Những phần đã tắt. Ghi phần tắt chứ không ghi phần bật, để bản sau có phần mới thì nó tự hiện.
@@ -129,7 +131,7 @@ pub struct CaiDat {
 
 impl Default for CaiDat {
     fn default() -> Self {
-        CaiDat { bo_cuc: BoCuc::MotThanh, nen: "tim".into(), nhan: HONG.chuoi(), noi: String::new(), che_taskbar: true, thong_bao: true, phim_chup: true, phim_may: true, nhiet: false, thay_win: false, tu_chay: false, tim_admin: false, menu_start: false, ghim_start: None, ghim_thanh: None, dang: Dang::VienThuoc, ranh: Cach::Hien, phong_to: Cach::Vach, toan_man: Cach::An, trai: Vec::new(), khay_ngoai: Vec::new(), an: Vec::new() }
+        CaiDat { bo_cuc: BoCuc::MotThanh, nen: "tim".into(), nhan: HONG.chuoi(), noi: String::new(), che_taskbar: true, thong_bao: true, phim_chup: true, phim_may: true, nhiet: false, thay_win: false, tu_chay: false, tim_admin: false, menu_start: false, ghim_start: None, ghim_thanh: None, dang: Dang::VienThuoc, ranh: Cach::Hien, phong_to: Cach::Vach, toan_man: Cach::An, trai: Vec::new(), vong_ai: Phan::Claude, khay_ngoai: Vec::new(), an: Vec::new() }
     }
 }
 
@@ -202,7 +204,7 @@ mod tests {
 
     #[test]
     fn doc_ghi_va_gia_tri_la() {
-        let c = CaiDat { bo_cuc: BoCuc::BaCum, nen: "sang".into(), nhan: WIN.into(), noi: "Huế".into(), menu_start: true, ghim_start: Some(vec!["shell:AppsFolder\\a".into()]), ghim_thanh: Some(vec![r"C:\a.lnk".into()]), dang: Dang::Treo, ranh: Cach::Vach, phong_to: Cach::An, toan_man: Cach::Hien, che_taskbar: false, thong_bao: false, phim_chup: false, phim_may: false, nhiet: true, thay_win: true, tu_chay: true, tim_admin: true, trai: vec![Khoi::Cpu, Khoi::Ai], khay_ngoai: vec!["zalo.exe|1".into()], an: vec![Phan::ThoiTiet, Phan::AmLich] };
+        let c = CaiDat { bo_cuc: BoCuc::BaCum, nen: "sang".into(), nhan: WIN.into(), noi: "Huế".into(), menu_start: true, ghim_start: Some(vec!["shell:AppsFolder\\a".into()]), ghim_thanh: Some(vec![r"C:\a.lnk".into()]), dang: Dang::Treo, ranh: Cach::Vach, phong_to: Cach::An, toan_man: Cach::Hien, che_taskbar: false, thong_bao: false, phim_chup: false, phim_may: false, nhiet: true, thay_win: true, tu_chay: true, tim_admin: true, trai: vec![Khoi::Cpu, Khoi::Ai], vong_ai: Phan::Antigravity, khay_ngoai: vec!["zalo.exe|1".into()], an: vec![Phan::ThoiTiet, Phan::AmLich] };
         assert_eq!(toml::from_str::<CaiDat>(&toml::to_string(&c).unwrap()).unwrap(), c);
         assert_eq!(toml::from_str::<CaiDat>("bo_cuc = 'ba-cum'").unwrap(), CaiDat { bo_cuc: BoCuc::BaCum, ..Default::default() });
         let f = std::env::temp_dir().join("thanh-rieng-cai-dat-cu.toml");

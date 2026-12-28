@@ -87,8 +87,7 @@ pub struct DuLieu {
     pub ht: HeThong,
     /// Có nút mở khay icon không.
     pub khay: bool,
-    /// AI và phần trăm hạn mức đã dùng.
-    /// Phần trăm đã dùng, hoặc số tiền còn lại nếu không có phần trăm.
+    /// Phần trăm hạn mức còn lại của các AI, hoặc số tiền còn lại nếu không có phần trăm. Cái đầu hiện ở vòng tròn.
     pub ai: Vec<Cot>,
     /// Những phần người dùng đã tắt.
     pub an: Vec<Phan>,
@@ -234,15 +233,16 @@ fn khoi(k: &mut K, b: BoCuc, (mut x, y, bo): (f32, f32, f32), trai: bool, them: 
                 k.bam(nut, o(x - 6.0, y, rong - 2.0, 44.0), bo);
                 let mut p = x;
                 for c in cot(n, d) {
-                    ve_cot(k, &c, p);
+                    ve_cot(k, &c, p, c.2.filter(|_| n == Khoi::Ai).map_or((k.m.vien, k.m.nhan), |c| hai_mau(k.m.vien, c)));
                     p += rong_cot(k, &c) + 14.0;
                 }
             }
-            (_, Khoi::Cpu, Some(c), _) => cum(k, nut, bo, x, y, c, ve_chip, ["CPU", "RAM"], [&format!("{c}%"), &format!("{}%", d.ram)], d.nhiet),
-            (_, Khoi::Gpu, _, Some(g)) => cum(k, nut, bo, x, y, g.dung, ve_card, ["GPU", "VRAM"], [&format!("{}%", g.dung), &format!("{}%", g.vram)], g.nhiet),
+            (_, Khoi::Cpu, Some(c), _) => cum(k, nut, bo, x, y, (c as f32 / 100.0, (k.m.vien, k.m.nhan)), ve_chip, ["CPU", "RAM"], [&format!("{c}%"), &format!("{}%", d.ram)], d.nhiet),
+            (_, Khoi::Gpu, _, Some(g)) => cum(k, nut, bo, x, y, (g.dung as f32 / 100.0, (k.m.vien, k.m.nhan)), ve_card, ["GPU", "VRAM"], [&format!("{}%", g.dung), &format!("{}%", g.vram)], g.nhiet),
             _ => {
                 let [mot, hai] = [0, 1].map(|i| d.ai.get(i).cloned().unwrap_or_default());
-                cum(k, nut, bo, x, y, mot.2.max(hai.2).unwrap_or(0), ve_sao, [mot.0, hai.0], [&mot.1, &hai.1], None);
+                // Hết sạch vẫn chừa một chấm đỏ cho dễ thấy.
+                cum(k, nut, bo, x, y, mot.2.map_or((0.0, (k.m.vien, k.m.nhan)), |c| ((c as f32 / 100.0).max(0.03), hai_mau(k.m.vien, c))), ve_sao, [mot.0, hai.0], [&mot.1, &hai.1], None);
             }
         }
         x += rong;
@@ -271,13 +271,26 @@ fn rong_cot(k: &K, c: &Cot) -> f32 {
     if c.2.is_some() { 46.0 } else { k.v.rong(c.0, 12.0, Net::Thuong).max(k.v.rong(&c.1, 16.0, Net::Dam)) }
 }
 
-fn ve_cot(k: &K, c: &Cot, x: f32) {
+/// Màu của hạn mức AI: còn 100% thì xanh lá, vơi dần qua vàng và cam, hết thì đỏ. Cố định, không theo màu người dùng chọn.
+fn mau_con(con: u32) -> Mau {
+    const MOC: [Mau; 3] = [Mau(0xFF1A1A), Mau(0xFFB800), Mau(0x22C55E)];
+    let p = con.min(100) as f32 / 50.0;
+    let i = (p as usize).min(1);
+    MOC[i].pha(MOC[i + 1], p - i as f32)
+}
+
+/// Màu nền và màu nét của một mức hạn mức. Nền cũng ngả theo màu đó, để lúc gần hết, nét còn ngắn, vẫn thấy đỏ.
+fn hai_mau(vien: Mau, con: u32) -> (Mau, Mau) {
+    (vien.pha(mau_con(con), 0.3), mau_con(con))
+}
+
+fn ve_cot(k: &K, c: &Cot, x: f32, (nen, net): (Mau, Mau)) {
     let r = rong_cot(k, c);
     k.v.chu(c.0, o(x, 13.0, r + 4.0, 15.0), 12.0, Net::Thuong, Can::Trai, k.m.phu);
     k.v.chu(&c.1, o(x, 28.0, r + 4.0, 18.0), 15.0, Net::Dam, Can::Trai, if c.2.is_some() { k.m.chu } else { k.m.nhan });
     if let Some(v) = c.2 {
-        k.v.dac(o(x, 47.0, 46.0, 3.0), 1.5, k.m.vien);
-        k.v.dac(o(x, 47.0, (46.0 * v.min(100) as f32 / 100.0).max(3.0), 3.0), 1.5, k.m.nhan);
+        k.v.dac(o(x, 47.0, 46.0, 3.0), 1.5, nen);
+        k.v.dac(o(x, 47.0, (46.0 * v.min(100) as f32 / 100.0).max(3.0), 3.0), 1.5, net);
     }
 }
 
@@ -572,7 +585,7 @@ pub fn co_goi_y_ai(ds: &[Ai]) -> (f32, f32) {
     (RONG_AI, 8.0 + ds.iter().map(|a| AI_DAU + a.muc.len().max(1) as f32 * AI_MUC).sum::<f32>() + 34.0)
 }
 
-/// Hạn mức các AI: mỗi mức một thanh, kèm phần trăm đã dùng và lúc đặt lại.
+/// Hạn mức các AI: mỗi mức một thanh, kèm phần trăm còn lại và lúc đặt lại.
 pub fn ve_goi_y_ai(k: &Khung<()>, ds: &[Ai], dang_hoi: bool, nay: FILETIME) {
     let (m, (rong, cao)) = (k.m, co_goi_y_ai(ds));
     k.v.dac(o(0.0, 0.0, rong, cao), 12.0, m.nen);
@@ -590,19 +603,18 @@ pub fn ve_goi_y_ai(k: &Khung<()>, ds: &[Ai], dang_hoi: bool, nay: FILETIME) {
         }
         for u in &a.muc {
             k.v.chu(&u.ten, o(trai, y, 130.0, 20.0), 13.0, Net::Thuong, Can::Trai, m.chu);
-            k.v.chu(&format!("{}%", u.dung), o(trai, y, dai, 20.0), 13.0, Net::Dam, Can::Phai, m.chu);
+            k.v.chu(&format!("{}%", u.con()), o(trai, y, dai, 20.0), 13.0, Net::Dam, Can::Phai, m.chu);
             if u.lam_moi != i64::MAX && u.dung > 0 {
                 k.v.chu(&format!("Đặt lại {}", gio_ngay(u.lam_moi, nay)), o(trai, y, dai - 42.0, 20.0), 12.0, Net::Thuong, Can::Phai, m.phu);
             }
             let thanh = o(trai, y + 21.0, dai, 4.0);
-            k.v.dac(thanh, 2.0, m.vien);
-            if u.dung > 0 {
-                k.v.dac(O { right: thanh.left + (dai * u.dung.min(100) as f32 / 100.0).max(4.0), ..thanh }, 2.0, m.nhan);
-            }
+            let (nen, net) = hai_mau(m.vien, u.con());
+            k.v.dac(thanh, 2.0, nen);
+            k.v.dac(O { right: thanh.left + (dai * u.con() as f32 / 100.0).max(4.0), ..thanh }, 2.0, net);
             y += AI_MUC;
         }
     }
-    k.v.chu(if dang_hoi { "Đang cập nhật…" } else { "Bấm để cập nhật" }, o(trai, y, dai, 30.0), 12.0, Net::Thuong, Can::Giua, m.phu);
+    k.v.chu(if dang_hoi { "Đang cập nhật…" } else { "Số % là phần còn lại. Bấm để cập nhật" }, o(trai, y, dai, 30.0), 12.0, Net::Thuong, Can::Giua, m.phu);
 }
 
 /// Chữ số rộng nhất của phông.
@@ -683,13 +695,13 @@ fn rong_cum(nhiet: Option<u32>) -> f32 {
     10.0 + 38.0 + 10.0 + 42.0 + 38.0 + if nhiet.is_some() { 46.0 } else { 0.0 } + 12.0
 }
 
-/// Vòng tròn kèm hai dòng số, hoặc một dòng khi dòng sau không có tên.
+/// Vòng tròn (dài bao nhiêu phần, màu nền và màu nét) kèm hai dòng số, hoặc một dòng khi dòng sau không có tên.
 #[allow(clippy::too_many_arguments)]
-fn cum(k: &mut K, nut: Nut, bo: f32, x: f32, y: f32, vong: u32, bieu: fn(&K, f32, f32), ten: [&str; 2], so: [&str; 2], nhiet: Option<u32>) {
+fn cum(k: &mut K, nut: Nut, bo: f32, x: f32, y: f32, (dai, (nen, net)): (f32, (Mau, Mau)), bieu: fn(&K, f32, f32), ten: [&str; 2], so: [&str; 2], nhiet: Option<u32>) {
     k.bam(nut, o(x, y, rong_cum(nhiet), 44.0), bo);
     let tam = (x + 29.0, y + 22.0);
-    k.v.cung(tam, 16.0, 1.0, 4.0, k.m.vien);
-    k.v.cung(tam, 16.0, vong as f32 / 100.0, 4.0, k.m.nhan);
+    k.v.cung(tam, 16.0, 1.0, 4.0, nen);
+    k.v.cung(tam, 16.0, dai, 4.0, net);
     bieu(k, tam.0, tam.1);
     let mot = ten[1].is_empty();
     for i in 0..if mot { 1 } else { 2 } {
@@ -843,6 +855,13 @@ mod tests {
     }
 
     #[test]
+    fn mau_han_muc_tu_xanh_sang_do() {
+        assert_eq!([100, 50, 0, 250].map(mau_con), [0x22C55E, 0xFFB800, 0xFF1A1A, 0x22C55E].map(Mau));
+        let xanh = |c| mau_con(c).rgb()[1] - mau_con(c).rgb()[0];
+        assert!((0..100).all(|c| xanh(c) < xanh(c + 1)), "cang voi cang do");
+    }
+
+    #[test]
     fn gio_cua_bai_hat() {
         assert_eq!([0, 38, 600, 3599, 3661].map(phut), ["0:00", "0:38", "10:00", "59:59", "1:01:01"]);
     }
@@ -857,17 +876,17 @@ mod tests {
         let ds = crate::ung_dung::moi_app();
         let hinh: Vec<_> = ds.iter().filter_map(|d| crate::hinh::tu_shell(&d.1, 32)).take(40).collect();
         let mau = CaiDat::default().bang();
-        let anh = |t: &mut crate::anh_chup::Tam, y, w, h, f: &dyn Fn()| {
+        let anh = |t: &mut crate::anh_chup::Tam, x, y, w, h, f: &dyn Fn()| {
             let (nho, r) = (crate::anh_chup::Tam::moi(w, h).unwrap(), RECT { left: 0, top: 0, right: w, bottom: h });
             v.len_anh(nho.dc, r, |_| f()).unwrap();
-            t.chep(0, y, nho.dc, &r).unwrap();
+            t.chep(x, y, nho.dc, &r).unwrap();
         };
         for (i, so) in [11, 20, 40].into_iter().enumerate() {
             let app = hinh.iter().take(so).enumerate().map(|(i, h)| AppHien { hinh: Some(h.clone()), mo: i % 3 == 0, dang: i == 3, ..Default::default() }).collect();
-            let d = DuLieu { app, nhac: day_du().nhac.filter(|_| i == 0), trai: [vec![Khoi::Cpu, Khoi::Gpu], Vec::new(), KHOI.to_vec()][i].clone(), icon: hinh.iter().take(i * 3).cloned().map(Some).collect(), ..day_du() };
+            let d = DuLieu { app, nhac: day_du().nhac.filter(|_| i == 0), trai: [vec![Khoi::Cpu, Khoi::Gpu], Vec::new(), KHOI.to_vec()][i].clone(), icon: hinh.iter().take(i * 3).cloned().map(Some).collect(), ai: [("Claude", [92, 48, 0][i]), ("Codex", [25, 70, 10][i])].map(cot_thanh).to_vec(), ..day_du() };
             let y = i as i32 * 64;
-            anh(&mut t, y, 2560, 60, &|| _ = ve(&mut Khung::moi(&v, mau, None, None), BoCuc::MotThanh, 2560.0, &d));
-            anh(&mut t, y + 500, 2560, 64, &|| _ = ve(&mut Khung::moi(&v, mau, None, None), BoCuc::BaCum, 2560.0, &d));
+            anh(&mut t, 0, y, 2560, 60, &|| _ = ve(&mut Khung::moi(&v, mau, None, None), BoCuc::MotThanh, 2560.0, &d));
+            anh(&mut t, 0, y + 500, 2560, 64, &|| _ = ve(&mut Khung::moi(&v, mau, None, None), BoCuc::BaCum, 2560.0, &d));
         }
         let nay = 1_798_426_800;
         let u = |ten: &str, dung, lam_moi| Muc { ten: ten.into(), dung, lam_moi };
@@ -875,7 +894,10 @@ mod tests {
         let ds = [ai("Claude", vec![u("5 giờ", 10, nay + 9000), u("Tuần", 24, nay + 450_000)], ""), ai("Codex", vec![u("30 ngày", 13, nay + 1_700_000)], ""), ai("Antigravity", vec![u("Gemini, tuần", 13, nay + 450_000), u("Gemini, 5 giờ", 0, i64::MAX), u("Claude/GPT, tuần", 100, nay + 450_000), u("Claude/GPT, 5 giờ", 0, i64::MAX)], ""), ai("DeepSeek", vec![], "còn 8.13 CNY")];
         let (rong, cao) = co_goi_y_ai(&ds);
         let v100 = (nay + 11_644_473_600) as u64 * 10_000_000;
-        anh(&mut t, 200, rong as i32, cao as i32, &|| ve_goi_y_ai(&Khung::moi(&v, mau, None, None), &ds, false, FILETIME { dwLowDateTime: v100 as u32, dwHighDateTime: (v100 >> 32) as u32 }));
+        for (i, nen) in ["toi", "sang"].into_iter().enumerate() {
+            let mau = CaiDat { nen: nen.into(), ..Default::default() }.bang();
+            anh(&mut t, i as i32 * 400, 200, rong as i32, cao as i32, &|| ve_goi_y_ai(&Khung::moi(&v, mau, None, None), &ds, false, FILETIME { dwLowDateTime: v100 as u32, dwHighDateTime: (v100 >> 32) as u32 }));
+        }
         std::fs::write(std::env::var("ANH").unwrap(), t.diem()).unwrap();
     }
 

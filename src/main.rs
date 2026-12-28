@@ -308,7 +308,7 @@ impl App {
             app: Some(self.xem_app()).filter(|_| self.c.hien(Phan::App)).unwrap_or_default(),
             ht: he_thong::HT.lock().unwrap().clone(),
             khay: self.che.is_some(),
-            ai: self.ds_ai().iter().map(|a| if a.muc.is_empty() { ("DSeek", tien_gon(&a.tien), None) } else { thanh::cot_thanh((if a.ten == "Antigravity" { "Agy" } else { a.ten }, a.cao_nhat())) }).collect(),
+            ai: cot_ai(self.ds_ai(), self.c.vong_ai),
             an: self.c.an.clone(),
             trai: self.c.trai.clone(),
             icon: self.hinh_ngoai(),
@@ -900,8 +900,27 @@ fn gio_ngay(giay: i64, nay: FILETIME) -> String {
     if (t.wDay, t.wMonth, t.wYear) == (n.wDay, n.wMonth, n.wYear) { gio } else { format!("{gio} ngày {:02}/{:02}", t.wDay, t.wMonth) }
 }
 
+/// Cùng thứ tự với `han_muc::TEN`.
+const PHAN_AI: [Phan; 4] = [Phan::Claude, Phan::Codex, Phan::Antigravity, Phan::DeepSeek];
+
 fn chon_ai(c: &CaiDat) -> [bool; 4] {
-    [Phan::Claude, Phan::Codex, Phan::Antigravity, Phan::DeepSeek].map(|p| c.hien(p))
+    PHAN_AI.map(|p| c.hien(p))
+}
+
+/// Tên và phần trăm còn lại để hiện trên thanh, AI `truoc` đứng đầu. Không có AI đó thì giữ thứ tự cũ.
+fn cot_ai(mut ds: Vec<han_muc::Ai>, truoc: Phan) -> Vec<thanh::Cot> {
+    ds.sort_by_key(|a| !PHAN_AI.iter().zip(han_muc::TEN).any(|(p, t)| *p == truoc && t == a.ten));
+    ds.iter().map(|a| if a.muc.is_empty() { ("DSeek", tien_gon(&a.tien), None) } else { thanh::cot_thanh((if a.ten == "Antigravity" { "Agy" } else { a.ten }, a.con_lai())) }).collect()
+}
+
+#[test]
+fn ai_duoc_chon_dung_dau() {
+    let ai = |ten, dung: &[u32]| han_muc::Ai { ten, muc: dung.iter().map(|d| han_muc::Muc { ten: String::new(), dung: *d, lam_moi: 0 }).collect(), tien: "còn 1.44 CNY".into(), luc: 0 };
+    let ds = vec![ai("Claude", &[75, 42]), ai("Antigravity", &[36, 41]), ai("DeepSeek", &[])];
+    let xem = |p| cot_ai(ds.clone(), p).into_iter().map(|c| (c.0, c.2)).collect::<Vec<_>>();
+    assert_eq!(xem(Phan::Claude), [("Claude", Some(25)), ("Agy", Some(59)), ("DSeek", None)]);
+    assert_eq!(xem(Phan::Antigravity), [("Agy", Some(59)), ("Claude", Some(25)), ("DSeek", None)]);
+    assert_eq!(xem(Phan::Codex), xem(Phan::Claude), "AI da chon chua co so thi giu thu tu cu");
 }
 
 /// "còn 8.15 CNY, 1.00 USD" thành "¥8.15" cho vừa thanh; đủ số thì xem ở gợi ý.

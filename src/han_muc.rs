@@ -39,10 +39,17 @@ pub struct Ai {
     pub luc: i64,
 }
 
+impl Muc {
+    /// Phần trăm còn lại.
+    pub fn con(&self) -> u32 {
+        100u32.saturating_sub(self.dung)
+    }
+}
+
 impl Ai {
-    /// Mức gần chạm nhất: hết cái nào thì cũng phải dừng.
-    pub fn cao_nhat(&self) -> u32 {
-        self.muc.iter().map(|m| m.dung).max().unwrap_or(0)
+    /// Phần trăm còn lại của mức gần hết nhất: hết cái nào thì cũng phải dừng.
+    pub fn con_lai(&self) -> u32 {
+        self.muc.iter().map(Muc::con).min().unwrap_or(0)
     }
 
     /// Qua giờ làm mới thì phần đã dùng về 0, dù app kia chưa ghi số mới.
@@ -362,9 +369,10 @@ mod tests {
         let m = |ten: &str, dung, lam_moi| Muc { ten: ten.into(), dung, lam_moi };
         let c = tach_claude(CLAUDE).unwrap();
         assert_eq!(c, Ai { ten: "Claude", muc: vec![m("5 giờ", 34, 1_798_284_600), m("Tuần", 3, i64::MAX)], tien: String::new(), luc: 1_798_273_126 });
-        assert_eq!((c.cao_nhat(), c.tai(1_798_284_600).cao_nhat()), (34, 3), "qua gio lam moi thi ve 0");
+        assert_eq!((c.con_lai(), c.tai(1_798_284_600).con_lai()), (66, 97), "qua gio lam moi thi day lai");
+        assert_eq!([0, 100, 130].map(|dung| m("", dung, 0).con()), [100, 0, 0]);
         let x = tach_codex(CODEX, 7).unwrap();
-        assert_eq!((x.cao_nhat(), x), (71, Ai { ten: "Codex", muc: vec![m("30 ngày", 9, 1_800_164_535), m("5 giờ", 71, i64::MAX)], tien: String::new(), luc: 7 }));
+        assert_eq!((x.con_lai(), x), (29, Ai { ten: "Codex", muc: vec![m("30 ngày", 9, 1_800_164_535), m("5 giờ", 71, i64::MAX)], tien: String::new(), luc: 7 }));
         assert_eq!((tach_claude("{}"), tach_codex("\"rate_limits\":{\"limit_id\":null", 0), tach_codex("", 0)), (None, None, None));
         assert_eq!((ten_khung(10080), ten_khung(1440), ten_khung(300)), ("Tuần".into(), "1 ngày".into(), "5 giờ".into()));
     }
@@ -374,7 +382,7 @@ mod tests {
         let t = "Gemini Models\tWeekly Limit Remaining\t90%\t2027-01-02T05:38:14Z\nGemini Models\tFive Hour Limit Remaining\t85.6%\t\nClaude and GPT models\tWeekly Limit Remaining\t100%\t\nla\n";
         let a = tach_agy(t, 7).unwrap();
         assert_eq!(a.muc.iter().map(|m| (m.ten.as_str(), m.dung)).collect::<Vec<_>>(), [("Gemini, tuần", 10), ("Gemini, 5 giờ", 14), ("Claude/GPT, tuần", 0)]);
-        assert_eq!((a.muc[0].lam_moi, a.muc[1].lam_moi, a.cao_nhat()), (1_798_868_294, i64::MAX, 14));
+        assert_eq!((a.muc[0].lam_moi, a.muc[1].lam_moi, a.con_lai()), (1_798_868_294, i64::MAX, 86));
         assert_eq!(tach_agy("Please sign in", 7), None);
         let d = |t| tach_deepseek(t, 0).map(|a| a.tien);
         assert_eq!(d("✓ DeepSeek: còn 8.15 CNY, 0.00 USD\n").as_deref(), Some("còn 8.15 CNY"));
