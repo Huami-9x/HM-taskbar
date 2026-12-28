@@ -1,8 +1,8 @@
-# Thanh riêng
+# HM-taskbar
 
 Một app cho Windows 11 thay taskbar, bảng thông báo, công cụ chụp màn hình và Task Manager. Viết bằng Rust, gọi thẳng Windows, giao diện tiếng Việt.
 
-App không sửa file nào của Windows. Tắt app thì taskbar cũ hiện lại.
+Sau khi cài, app hiện trong Windows với tên **Thanh riêng**. App không sửa file nào của Windows. Tắt app thì taskbar cũ hiện lại.
 
 ![Bảng thông báo, lịch âm dương và nút chỉnh nhanh](anh/bang.png)
 
@@ -19,7 +19,7 @@ App không sửa file nào của Windows. Tắt app thì taskbar cũ hiện lạ
 
 ## Cài
 
-1. Tải `Thanh-rieng-…-cai-dat.exe` ở mục [Releases](../../releases).
+1. Tải `HM-taskbar-…-cai-dat.exe` ở mục [Releases](../../releases).
 2. Bộ cài chưa có chữ ký số nên Windows có thể cảnh báo "Windows protected your PC". Bấm **More info**, rồi **Run anyway** nếu bạn tin nguồn này.
 3. Chuột phải vào thanh, chọn **Cài đặt** để đổi bố cục, màu và bật tự chạy.
 

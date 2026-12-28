@@ -11,7 +11,7 @@ Unicode true
 !define NGUON "..\target\release"
 
 Name "${TEN}"
-OutFile "Thanh-rieng-${BAN}-cai-dat.exe"
+OutFile "HM-taskbar-${BAN}-cai-dat.exe"
 RequestExecutionLevel user
 InstallDir "$LOCALAPPDATA\Programs\ThanhRieng"
 SetCompressor /SOLID lzma
