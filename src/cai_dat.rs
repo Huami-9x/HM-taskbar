@@ -68,6 +68,9 @@ pub enum Phan {
     LichSu,
 }
 
+/// Cùng thứ tự với `han_muc::TEN`.
+pub const PHAN_AI: [Phan; 4] = [Phan::Claude, Phan::Codex, Phan::Antigravity, Phan::DeepSeek];
+
 /// Các khối số trên thanh, chọn được nằm bên trái hay bên phải.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -123,8 +126,11 @@ pub struct CaiDat {
     pub toan_man: Cach,
     /// Những khối số nằm bên trái thanh; không có ở đây là bên phải.
     pub trai: Vec<Khoi>,
-    /// AI hiện ở vòng tròn và dòng đầu của khối hạn mức trên thanh.
-    pub vong_ai: Phan,
+    /// Thứ tự các AI ở khối hạn mức: bật trước đứng trước, AI đang tắt nằm cuối. AI đầu hiện ở vòng tròn.
+    pub ai: Vec<Phan>,
+    /// Bản cũ ghi riêng AI ở vòng tròn; giờ là AI đầu của `ai`.
+    #[serde(skip_serializing)]
+    pub vong_ai: Option<Phan>,
     /// Icon khay đã kéo ra thanh, theo thứ tự từ trái sang, ghi bằng `khay::Icon::khoa`.
     pub khay_ngoai: Vec<String>,
     /// Tâm và cạnh dài của cửa sổ video nổi, theo điểm ảnh. Trống là chưa kéo lần nào.
@@ -135,7 +141,7 @@ pub struct CaiDat {
 
 impl Default for CaiDat {
     fn default() -> Self {
-        CaiDat { bo_cuc: BoCuc::MotThanh, nen: "tim".into(), nhan: HONG.chuoi(), noi: String::new(), che_taskbar: true, thong_bao: true, phim_chup: true, phim_may: true, nhiet: false, thay_win: false, tu_chay: false, tim_admin: false, menu_start: false, ghim_start: None, ghim_thanh: None, dang: Dang::VienThuoc, ranh: Cach::Hien, phong_to: Cach::Vach, toan_man: Cach::An, trai: Vec::new(), vong_ai: Phan::Claude, khay_ngoai: Vec::new(), video_noi: None, an: Vec::new() }
+        CaiDat { bo_cuc: BoCuc::MotThanh, nen: "tim".into(), nhan: HONG.chuoi(), noi: String::new(), che_taskbar: true, thong_bao: true, phim_chup: true, phim_may: true, nhiet: false, thay_win: false, tu_chay: false, tim_admin: false, menu_start: false, ghim_start: None, ghim_thanh: None, dang: Dang::VienThuoc, ranh: Cach::Hien, phong_to: Cach::Vach, toan_man: Cach::An, trai: Vec::new(), ai: PHAN_AI.to_vec(), vong_ai: None, khay_ngoai: Vec::new(), video_noi: None, an: Vec::new() }
     }
 }
 
@@ -163,6 +169,10 @@ impl CaiDat {
             c.ranh = Cach::An;
             c.an.retain(|p| *p != Phan::Vien);
         }
+        if let Some(p) = c.vong_ai.take() {
+            c.dua_ai(p, true);
+        }
+        c.don_ai();
         c
     }
 
@@ -175,6 +185,29 @@ impl CaiDat {
 
     pub fn hien(&self, p: Phan) -> bool {
         !self.an.contains(&p)
+    }
+
+    /// Bật hay tắt một phần. AI vừa bật thì đứng sau những AI đang bật.
+    pub fn bat_tat(&mut self, p: Phan) {
+        if self.hien(p) { self.an.push(p) } else { self.an.retain(|x| *x != p) }
+        if PHAN_AI.contains(&p) {
+            self.dua_ai(p, false);
+        }
+    }
+
+    /// Đưa một AI lên đầu hay xuống cuối danh sách.
+    pub fn dua_ai(&mut self, p: Phan, dau: bool) {
+        self.ai.retain(|x| *x != p);
+        self.ai.insert(if dau { 0 } else { self.ai.len() }, p);
+        self.don_ai();
+    }
+
+    /// AI đang tắt nằm cuối, để AI đầu luôn là cái hiện ở vòng tròn.
+    /// AI mà file cài đặt chưa có (bản sau thêm) thì nối vào.
+    fn don_ai(&mut self) {
+        self.ai.extend(PHAN_AI.into_iter().filter(|p| !self.ai.contains(p)).collect::<Vec<_>>());
+        let an = &self.an;
+        self.ai.sort_by_key(|p| an.contains(p));
     }
 
     pub fn nen(&self) -> &'static Nen {
@@ -207,15 +240,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn ai_theo_thu_tu_bat() {
+        use Phan::*;
+        let mut c = CaiDat::default();
+        c.bat_tat(Codex);
+        assert_eq!(c.ai, [Claude, Antigravity, DeepSeek, Codex], "tat Codex thi Agy len thu hai");
+        c.bat_tat(Codex);
+        assert_eq!((c.ai.clone(), c.hien(Codex)), (vec![Claude, Antigravity, DeepSeek, Codex], true), "bat lai thi dung cuoi");
+        c.bat_tat(Claude);
+        c.bat_tat(Antigravity);
+        c.bat_tat(Claude);
+        assert_eq!(c.ai, [DeepSeek, Codex, Claude, Antigravity], "vua bat dung sau cai dang bat, truoc cai dang tat");
+        c.bat_tat(Gio);
+        assert_eq!((c.ai.len(), c.an), (4, vec![Antigravity, Gio]));
+    }
+
+    #[test]
     fn doc_ghi_va_gia_tri_la() {
-        let c = CaiDat { bo_cuc: BoCuc::BaCum, nen: "sang".into(), nhan: WIN.into(), noi: "Huế".into(), menu_start: true, ghim_start: Some(vec!["shell:AppsFolder\\a".into()]), ghim_thanh: Some(vec![r"C:\a.lnk".into()]), dang: Dang::Treo, ranh: Cach::Vach, phong_to: Cach::An, toan_man: Cach::Hien, che_taskbar: false, thong_bao: false, phim_chup: false, phim_may: false, nhiet: true, thay_win: true, tu_chay: true, tim_admin: true, trai: vec![Khoi::Cpu, Khoi::Ai], vong_ai: Phan::Antigravity, khay_ngoai: vec!["zalo.exe|1".into()], video_noi: Some([-300, 900, 420]), an: vec![Phan::ThoiTiet, Phan::AmLich] };
+        let c = CaiDat { bo_cuc: BoCuc::BaCum, nen: "sang".into(), nhan: WIN.into(), noi: "Huế".into(), menu_start: true, ghim_start: Some(vec!["shell:AppsFolder\\a".into()]), ghim_thanh: Some(vec![r"C:\a.lnk".into()]), dang: Dang::Treo, ranh: Cach::Vach, phong_to: Cach::An, toan_man: Cach::Hien, che_taskbar: false, thong_bao: false, phim_chup: false, phim_may: false, nhiet: true, thay_win: true, tu_chay: true, tim_admin: true, trai: vec![Khoi::Cpu, Khoi::Ai], ai: vec![Phan::Antigravity, Phan::Codex, Phan::DeepSeek, Phan::Claude], vong_ai: None, khay_ngoai: vec!["zalo.exe|1".into()], video_noi: Some([-300, 900, 420]), an: vec![Phan::ThoiTiet, Phan::AmLich] };
         assert_eq!(toml::from_str::<CaiDat>(&toml::to_string(&c).unwrap()).unwrap(), c);
         assert_eq!(toml::from_str::<CaiDat>("bo_cuc = 'ba-cum'").unwrap(), CaiDat { bo_cuc: BoCuc::BaCum, ..Default::default() });
         let f = std::env::temp_dir().join("thanh-rieng-cai-dat-cu.toml");
         std::fs::write(&f, "an = ['vien', 'gio']").unwrap();
         let cu = CaiDat::doc_tu(&f);
-        std::fs::remove_file(f).unwrap();
+        std::fs::remove_file(&f).unwrap();
         assert_eq!((cu.ranh, cu.an), (Cach::An, vec![Phan::Gio]), "ban cu tat vien thuoc thi van tat");
+        std::fs::write(&f, "vong_ai = 'antigravity'\nan = ['claude']").unwrap();
+        let cu = CaiDat::doc_tu(&f);
+        std::fs::remove_file(&f).unwrap();
+        assert_eq!(cu.ai, [Phan::Antigravity, Phan::Codex, Phan::DeepSeek, Phan::Claude], "ban cu chon AI nao cho vong tron thi van the");
+        assert!(!toml::to_string(&cu).unwrap().contains("vong_ai"));
         let la = CaiDat { nen: "khong co".into(), nhan: "do".into(), ..Default::default() };
         assert_eq!((la.nen().ma, la.bang().dam), ("tim", HONG));
     }

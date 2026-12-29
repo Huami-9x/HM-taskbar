@@ -71,7 +71,7 @@ use windows::core::{HSTRING, PCWSTR, Result, w};
 
 use bang_cai_dat::Chon;
 use bang_may::BangMay;
-use cai_dat::{Cach, CaiDat, Phan};
+use cai_dat::{Cach, CaiDat, PHAN_AI, Phan};
 use che::{Che, TIN_CHO};
 use chup::Chup;
 use he_thong::Noi;
@@ -316,7 +316,7 @@ impl App {
             app: Some(self.xem_app()).filter(|_| self.c.hien(Phan::App)).unwrap_or_default(),
             ht: he_thong::HT.lock().unwrap().clone(),
             khay: self.che.is_some(),
-            ai: cot_ai(self.ds_ai(), self.c.vong_ai),
+            ai: cot_ai(&self.ds_ai()),
             an: self.c.an.clone(),
             trai: self.c.trai.clone(),
             icon: self.hinh_ngoai(),
@@ -581,8 +581,7 @@ impl App {
 
     /// Lọc ngay ở đây, vì luồng đọc số có thể đang chờ mạng lúc người dùng vừa tắt.
     fn ds_ai(&self) -> Vec<han_muc::Ai> {
-        let chon = chon_ai(&self.c);
-        han_muc::AI.lock().unwrap().iter().filter(|a| han_muc::TEN.iter().zip(chon).any(|(t, c)| c && *t == a.ten)).cloned().collect()
+        xep_ai(&han_muc::AI.lock().unwrap(), &self.c)
     }
 
     /// Hai công tắc này nằm ở Windows, app khác hay người dùng có thể đã đổi.
@@ -910,27 +909,31 @@ fn gio_ngay(giay: i64, nay: FILETIME) -> String {
     if (t.wDay, t.wMonth, t.wYear) == (n.wDay, n.wMonth, n.wYear) { gio } else { format!("{gio} ngày {:02}/{:02}", t.wDay, t.wMonth) }
 }
 
-/// Cùng thứ tự với `han_muc::TEN`.
-const PHAN_AI: [Phan; 4] = [Phan::Claude, Phan::Codex, Phan::Antigravity, Phan::DeepSeek];
-
 fn chon_ai(c: &CaiDat) -> [bool; 4] {
     PHAN_AI.map(|p| c.hien(p))
 }
 
-/// Tên và phần trăm còn lại để hiện trên thanh, AI `truoc` đứng đầu. Không có AI đó thì giữ thứ tự cũ.
-fn cot_ai(mut ds: Vec<han_muc::Ai>, truoc: Phan) -> Vec<thanh::Cot> {
-    ds.sort_by_key(|a| !PHAN_AI.iter().zip(han_muc::TEN).any(|(p, t)| *p == truoc && t == a.ten));
+/// Những AI đang bật, theo thứ tự trong cài đặt.
+fn xep_ai(ds: &[han_muc::Ai], c: &CaiDat) -> Vec<han_muc::Ai> {
+    c.ai.iter().filter(|p| c.hien(**p)).filter_map(|p| ds.iter().find(|a| PHAN_AI.iter().zip(han_muc::TEN).any(|(q, t)| q == p && t == a.ten)).cloned()).collect()
+}
+
+/// Tên và phần trăm còn lại để hiện trên thanh.
+fn cot_ai(ds: &[han_muc::Ai]) -> Vec<thanh::Cot> {
     ds.iter().map(|a| if a.muc.is_empty() { ("DSeek", tien_gon(&a.tien), None) } else { thanh::cot_thanh((if a.ten == "Antigravity" { "Agy" } else { a.ten }, a.con_lai())) }).collect()
 }
 
 #[test]
-fn ai_duoc_chon_dung_dau() {
+fn ai_xep_theo_cai_dat() {
     let ai = |ten, dung: &[u32]| han_muc::Ai { ten, muc: dung.iter().map(|d| han_muc::Muc { ten: String::new(), dung: *d, lam_moi: 0 }).collect(), tien: "còn 1.44 CNY".into(), luc: 0 };
     let ds = vec![ai("Claude", &[75, 42]), ai("Antigravity", &[36, 41]), ai("DeepSeek", &[])];
-    let xem = |p| cot_ai(ds.clone(), p).into_iter().map(|c| (c.0, c.2)).collect::<Vec<_>>();
-    assert_eq!(xem(Phan::Claude), [("Claude", Some(25)), ("Agy", Some(59)), ("DSeek", None)]);
-    assert_eq!(xem(Phan::Antigravity), [("Agy", Some(59)), ("Claude", Some(25)), ("DSeek", None)]);
-    assert_eq!(xem(Phan::Codex), xem(Phan::Claude), "AI da chon chua co so thi giu thu tu cu");
+    let xem = |c: &CaiDat| cot_ai(&xep_ai(&ds, c)).into_iter().map(|c| (c.0, c.2)).collect::<Vec<_>>();
+    let mut c = CaiDat::default();
+    assert_eq!(xem(&c), [("Claude", Some(25)), ("Agy", Some(59)), ("DSeek", None)], "Codex chua co so thi bo qua");
+    c.bat_tat(Phan::Claude);
+    assert_eq!(xem(&c), [("Agy", Some(59)), ("DSeek", None)]);
+    c.bat_tat(Phan::Claude);
+    assert_eq!(xem(&c), [("Agy", Some(59)), ("DSeek", None), ("Claude", Some(25))]);
 }
 
 /// "còn 8.15 CNY, 1.00 USD" thành "¥8.15" cho vừa thanh; đủ số thì xem ở gợi ý.

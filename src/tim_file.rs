@@ -169,20 +169,65 @@ fn di_het(goc: &[String], luong: usize) -> Kho {
     k
 }
 
-/// Câu tìm đã bỏ dấu và tách từ.
+/// Câu tìm đã bỏ dấu và tách ra: từ thường, `ext:pdf;docx`, và mẫu có `*` hay `?` phải khớp cả tên.
 struct Cau {
     ca: String,
     tu: Vec<String>,
+    duoi: Option<Vec<String>>,
+    mau: Vec<String>,
+}
+
+/// Bit của `Cau::xem`: qua được phần lọc theo đuôi và mẫu. Các bit dưới là từng từ có trong tên.
+const QUA: u32 = 1 << 31;
+
+/// `*` là bao nhiêu chữ cũng được, `?` là đúng một chữ.
+fn khop_mau(mau: &str, ten: &str) -> bool {
+    let (mut m, mut t, mut lui) = (mau.chars(), ten.chars(), None);
+    loop {
+        let mut t1 = t.clone();
+        match (m.next(), t1.next()) {
+            (Some('*'), _) => lui = Some((m.clone(), t.clone())),
+            (None, None) => return true,
+            (Some(a), Some(b)) if a == '?' || a == b => t = t1,
+            // Không khớp thì cho dấu sao gần nhất nuốt thêm một chữ.
+            _ => {
+                let Some((ms, ts)) = &mut lui else { return false };
+                if ts.next().is_none() {
+                    return false;
+                }
+                (m, t) = (ms.clone(), ts.clone());
+            }
+        }
+    }
 }
 
 impl Cau {
     fn moi(t: &str) -> Cau {
-        let tu: Vec<String> = khong_dau(t).split_whitespace().map(Into::into).collect();
-        Cau { ca: tu.join(" "), tu }
+        let mut c = Cau { ca: String::new(), tu: Vec::new(), duoi: None, mau: Vec::new() };
+        for t in khong_dau(t).split_whitespace() {
+            if let Some(d) = t.strip_prefix("ext:") {
+                c.duoi.get_or_insert_default().extend(d.split([';', ',']).map(|d| d.trim_start_matches('.').to_string()).filter(|d| !d.is_empty()));
+            } else if t.contains(['*', '?']) {
+                c.mau.push(t.into());
+            } else if c.tu.len() < 31 {
+                // Mỗi từ một bit, bit cuối là `QUA`.
+                c.tu.push(t.into());
+            }
+        }
+        c.ca = c.tu.join(" ");
+        c
     }
 
-    /// Khớp thì trả về hạng, số nhỏ đứng trước. `dem` là chỗ nháp dùng lại cho đỡ xin bộ nhớ.
-    fn hang(&self, ten: &str, co: u8, dem: &mut String) -> Option<u8> {
+    fn co_loc(&self) -> bool {
+        self.duoi.is_some() || !self.mau.is_empty()
+    }
+
+    fn du(&self) -> u32 {
+        (1 << self.tu.len()) - 1
+    }
+
+    /// Những từ nào có trong tên, và tên có qua phần lọc không. `dem` nhận tên đã bỏ dấu, dùng lại cho đỡ xin bộ nhớ.
+    fn xem(&self, ten: &str, co: u8, dem: &mut String) -> u32 {
         dem.clear();
         if ten.is_ascii() {
             dem.push_str(ten);
@@ -190,17 +235,34 @@ impl Cau {
         } else {
             *dem = khong_dau(ten);
         }
-        if !self.tu.iter().all(|t| dem.contains(t.as_str())) {
-            return None;
-        }
-        let ro = match dem.find(&self.ca) {
-            Some(0) if matches!(dem.as_bytes().get(self.ca.len()), None | Some(b'.')) => 0,
+        let tu = self.tu.iter().enumerate().fold(0, |b, (i, t)| b | (dem.contains(t.as_str()) as u32) << i);
+        let duoi = self.duoi.as_ref().is_none_or(|ds| co & THU_MUC == 0 && dem.rsplit_once('.').is_some_and(|d| ds.iter().any(|x| x == d.1)));
+        tu | if duoi && self.mau.iter().all(|m| khop_mau(m, dem)) { QUA } else { 0 }
+    }
+
+    /// Thiếu từ thì có đáng xem tiếp tên các thư mục chứa nó không. Không lọc gì mà tên chẳng có từ nào thì thôi, kẻo
+    /// một thư mục khớp là kéo theo mọi thứ bên trong.
+    fn can_xem_cha(&self, b: u32) -> bool {
+        b & QUA != 0 && b & self.du() != self.du() && (b != QUA || self.co_loc())
+    }
+
+    /// Hạng của tên có đủ mọi từ, số nhỏ đứng trước.
+    fn hang(&self, ten: &str, co: u8) -> u8 {
+        let ro = match ten.find(&self.ca) {
+            Some(0) if matches!(ten.as_bytes().get(self.ca.len()), None | Some(b'.')) => 0,
             Some(0) => 1,
-            Some(i) if !dem.as_bytes()[i - 1].is_ascii_alphanumeric() => 2,
+            Some(i) if !ten.as_bytes()[i - 1].is_ascii_alphanumeric() => 2,
             _ => 3,
         };
-        Some(ro + if co & HE_THONG != 0 { 4 } else { 0 })
+        ro + them_hang(co)
     }
+}
+
+/// Phải nhờ tên thư mục mới đủ từ: xếp sau mọi cái khớp bằng tên.
+const NHO_CHA: u8 = 4;
+
+fn them_hang(co: u8) -> u8 {
+    if co & HE_THONG != 0 { NHO_CHA + 1 } else { 0 }
 }
 
 /// Các mục khớp nhất, xếp theo hạng rồi tên ngắn trước, và tổng số mục khớp.
@@ -212,32 +274,70 @@ fn loc(k: &Kho, c: &Cau) -> (Vec<(u8, u16, u32)>, usize) {
         ds.truncate(TOI_DA * 2);
     };
     let (mut ra, mut tong) = (Vec::new(), 0);
+    let mut gop = |(r, t): (Vec<_>, usize)| {
+        ra.extend(r);
+        tong += t;
+    };
+    let them = |ra: &mut Vec<_>, x| {
+        ra.push(x);
+        if ra.len() > 4096 {
+            gon(ra);
+        }
+    };
+    // Một từ mà không lọc gì thì tên thư mục không thêm được kết quả nào.
+    let hai_luot = c.tu.len() > 1 || c.co_loc() && !c.tu.is_empty();
+    let mut bit = vec![0u32; if hai_luot { k.muc.len() } else { 0 }];
     std::thread::scope(|s| {
+        let mut bit = bit.chunks_mut(phan);
         let viec: Vec<_> = k
             .muc
             .chunks(phan)
             .enumerate()
             .map(|(i, ds)| {
+                let bit = bit.next().unwrap_or_default();
                 s.spawn(move || {
                     let (mut ra, mut tong, mut dem) = (Vec::new(), 0, String::new());
-                    for (j, m) in ds.iter().enumerate().filter(|x| x.1.cha != KHONG) {
-                        if let Some(h) = c.hang(k.ten(m), m.co, &mut dem) {
+                    for (j, m) in ds.iter().enumerate() {
+                        let b = c.xem(k.ten(m), m.co, &mut dem);
+                        if let Some(x) = bit.get_mut(j) {
+                            *x = b;
+                        }
+                        if m.cha != KHONG && b == c.du() | QUA {
                             tong += 1;
-                            ra.push((h, m.dai, (i * phan + j) as u32));
-                            if ra.len() > 4096 {
-                                gon(&mut ra);
-                            }
+                            them(&mut ra, (c.hang(&dem, m.co), m.dai, (i * phan + j) as u32));
                         }
                     }
                     (ra, tong)
                 })
             })
             .collect();
-        for v in viec {
-            let (r, t) = v.join().unwrap_or_default();
-            ra.extend(r);
-            tong += t;
-        }
+        viec.into_iter().for_each(|v| gop(v.join().unwrap_or_default()));
+    });
+    std::thread::scope(|s| {
+        let bit = &bit;
+        let viec: Vec<_> = bit
+            .chunks(phan)
+            .enumerate()
+            .map(|(i, ds)| {
+                s.spawn(move || {
+                    let (mut ra, mut tong) = (Vec::new(), 0);
+                    for (j, b) in ds.iter().enumerate().filter(|x| c.can_xem_cha(*x.1)) {
+                        let m = &k.muc[i * phan + j];
+                        let (mut b, mut cha) = (*b, m.cha);
+                        while cha != KHONG && b & c.du() != c.du() {
+                            b |= bit[cha as usize];
+                            cha = k.muc[cha as usize].cha;
+                        }
+                        if m.cha != KHONG && b & c.du() == c.du() {
+                            tong += 1;
+                            them(&mut ra, (NHO_CHA + them_hang(m.co), m.dai, (i * phan + j) as u32));
+                        }
+                    }
+                    (ra, tong)
+                })
+            })
+            .collect();
+        viec.into_iter().for_each(|v| gop(v.join().unwrap_or_default()));
     });
     gon(&mut ra);
     (ra, tong)
@@ -245,7 +345,7 @@ fn loc(k: &Kho, c: &Cau) -> (Vec<(u8, u16, u32)>, usize) {
 
 fn tim(k: &Kho, cau: &str) -> (Vec<Tep>, usize) {
     let c = Cau::moi(cau);
-    if c.tu.is_empty() {
+    if c.tu.is_empty() && !c.co_loc() {
         return Default::default();
     }
     let (ds, mut tong) = loc(k, &c);
@@ -254,7 +354,14 @@ fn tim(k: &Kho, cau: &str) -> (Vec<Tep>, usize) {
     for (p, thu_muc) in THEM.lock().unwrap().iter() {
         let (cha, ten) = p.rsplit_once('\\').unwrap_or(("", p));
         let co = if cha.split('\\').any(la_he_thong) { HE_THONG } else { 0 };
-        if let Some(h) = c.hang(ten, co, &mut dem) {
+        let co = co | if *thu_muc { THU_MUC } else { 0 };
+        let b = c.xem(ten, co, &mut dem);
+        let h = if b == c.du() | QUA {
+            Some(c.hang(&dem, co))
+        } else {
+            (c.can_xem_cha(b) && cha.split('\\').fold(b, |b, t| b | c.xem(t, THU_MUC, &mut dem)) & c.du() == c.du()).then(|| NHO_CHA + them_hang(co))
+        };
+        if let Some(h) = h {
             tong += 1;
             ds.push((h, ten.len() as u16, p.clone(), *thu_muc));
         }
@@ -433,6 +540,41 @@ mod tests {
         std::fs::remove_dir_all(g).unwrap();
     }
 
+    /// Lọc theo đuôi, theo `*` `?`, và theo thư mục chứa file.
+    #[test]
+    fn loc_duoi_va_thu_muc() {
+        let g = goc("thanh-rieng-thu-loc");
+        for p in ["Hợp đồng\\2025\\Bản ký.PDF", "Hợp đồng\\2025\\ghi.txt", "Hợp đồng\\hop dong 2025.docx", "Khác\\2025.pdf", "Khác\\pdf.tar.gz"] {
+            let p = std::path::Path::new(&g).join(p);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, "x").unwrap();
+        }
+        std::fs::create_dir(format!("{g}\\thu muc.pdf")).unwrap();
+        let k = di_het(&[g.clone()], 2);
+        let xem = |k: &Kho, c: &str| {
+            let (ds, tong) = tim(k, c);
+            assert_eq!(ds.len(), tong, "{c}");
+            ds.into_iter().map(|t| t.duong[g.len() + 1..].to_string()).collect::<Vec<_>>()
+        };
+        let ten = |c: &str| xem(&k, c);
+        assert_eq!(ten("ext:pdf"), ["Khác\\2025.pdf", "Hợp đồng\\2025\\Bản ký.PDF"], "thu muc khong co duoi");
+        assert_eq!(ten("EXT:.docx;gz"), ["Khác\\pdf.tar.gz", "Hợp đồng\\hop dong 2025.docx"]);
+        assert_eq!(ten("*.pdf"), ["Khác\\2025.pdf", "thu muc.pdf", "Hợp đồng\\2025\\Bản ký.PDF"]);
+        assert_eq!((ten("b?n*ký*"), ten("?.pdf").len()), (vec!["Hợp đồng\\2025\\Bản ký.PDF".into()], 0));
+        // Từ nằm ở tên thư mục cũng tính, nhưng khớp cả câu trong tên thì đứng trước.
+        assert_eq!(ten("hop dong 2025"), ["Hợp đồng\\hop dong 2025.docx", "Hợp đồng\\2025"]);
+        assert_eq!(ten("hợp đồng ký"), ["Hợp đồng\\2025\\Bản ký.PDF"]);
+        // Có lọc thì tên file không cần chứa từ nào.
+        assert_eq!(ten("hop dong 2025 ext:txt"), ["Hợp đồng\\2025\\ghi.txt"]);
+        assert_eq!(ten("ext:"), Vec::<String>::new(), "dang go do");
+        // File mới có sau lúc đi ổ đĩa cũng theo đúng luật ấy.
+        them_moi(format!("{g}\\Hợp đồng\\2025\\ghi.txt"));
+        assert_eq!(xem(&Kho::default(), "thanh-rieng-thu-loc hop dong ext:txt"), ["Hợp đồng\\2025\\ghi.txt"]);
+        assert_eq!(xem(&Kho::default(), "thanh-rieng-thu-loc ghi"), ["Hợp đồng\\2025\\ghi.txt"]);
+        THEM.lock().unwrap().retain(|p, _| !p.starts_with(&g));
+        std::fs::remove_dir_all(g).unwrap();
+    }
+
     #[test]
     fn nghe_file_moi() {
         let g = goc("thanh-rieng-thu-nghe");
@@ -486,7 +628,7 @@ mod tests {
         let mut nhom: Vec<_> = nhom.into_iter().collect();
         nhom.sort_by_key(|n| std::cmp::Reverse(n.1));
         println!("  co dau nhieu nhat: {:?}", &nhom[..nhom.len().min(12)]);
-        for c in ["a", "cmd", "hop dong", "khong-co-file-nao-ten-nay"] {
+        for c in ["a", "cmd", "hop dong", "a e", "ext:pdf", "*.pdf", "windows a ext:dll", "khong-co-file-nao-ten-nay"] {
             let t = std::time::Instant::now();
             let (ds, tong) = tim(&k, c);
             println!("  {c:?}: {tong} khop, dua ra {}, {:?}", ds.len(), t.elapsed());

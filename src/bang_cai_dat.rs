@@ -59,14 +59,13 @@ impl Chon {
             Chon::Ranh(x) => c.ranh = x,
             Chon::PhongTo(x) => c.phong_to = x,
             Chon::ToanMan(x) => c.toan_man = x,
-            Chon::Phan(p) if c.hien(p) => c.an.push(p),
-            Chon::Phan(p) => c.an.retain(|x| *x != p),
+            Chon::Phan(p) => c.bat_tat(p),
             Chon::Ben(n) if c.trai.contains(&n) => c.trai.retain(|x| *x != n),
             Chon::Ben(n) => c.trai.push(n),
             // Chọn AI đang tắt thì bật nó lên luôn.
             Chon::VongAi(p) => {
-                c.vong_ai = p;
                 c.an.retain(|x| *x != p);
+                c.dua_ai(p, true);
             }
             Chon::TimAdmin => c.tim_admin = !c.tim_admin,
             Chon::Dong | Chon::Noi | Chon::Trang(_) => {}
@@ -224,7 +223,7 @@ fn thanh_phan(k: &mut K, c: &CaiDat, bo: f32) {
         k.v.chu(ten, o(r.left + 16.0, r.top, 102.0, 44.0), 14.0, Net::Thuong, Can::Trai, k.m.chu);
         dau_chon(k, c, n, r, bo, o(r.right - 42.0, r.top, 40.0, 44.0));
     }
-    k.v.chu("Bấm vào ô AI trên thanh để cập nhật, không tốn token. Rê chuột để xem chi tiết.", o(33.0, 744.0, 658.0, 20.0), 14.0, Net::Thuong, Can::Trai, k.m.phu);
+    k.v.chu("AI bật trước đứng trước. Bấm ô AI trên thanh để cập nhật, không tốn token; rê chuột để xem kỹ.", o(33.0, 744.0, 658.0, 20.0), 14.0, Net::Thuong, Can::Trai, k.m.phu);
 }
 
 fn vien_thuoc(k: &mut K, c: &CaiDat, bo: f32) {
@@ -385,7 +384,7 @@ mod tests {
                 assert_eq!(toml::from_str::<CaiDat>(&toml::to_string(&c).unwrap()).unwrap(), c);
             }
         }
-        assert_eq!((c.an.len(), c.vong_ai), (21 - 3, Phan::Antigravity), "phan nao cung tat duoc, AI duoc chon cho vong tron thi hien lai");
+        assert_eq!((c.an.len(), c.ai[0]), (21 - 3, Phan::Antigravity), "phan nao cung tat duoc, AI duoc chon cho vong tron thi hien lai");
         c.bo_cuc = BoCuc::BaCum;
         let mut k = Khung::moi(&v, c.bang(), None, None);
         ve(&mut k, &c, 2, None);

@@ -26,7 +26,7 @@ Giữ lại chữ và ảnh đã chép. Mục nào ghim thì còn nguyên sau kh
 
 ### Menu Start (tắt sẵn)
 
-Tìm app và mọi file trên các ổ NTFS. App mới cài và app vừa dùng nằm ở hàng "Gợi ý", trên phần tất cả app.
+Tìm app và mọi file trên các ổ NTFS. Lọc theo đuôi bằng `ext:pdf;docx`, theo mẫu bằng `*.pdf`, và theo thư mục: `hợp đồng ext:pdf` ra mọi PDF nằm trong thư mục Hợp đồng. App mới cài và app vừa dùng nằm ở hàng "Gợi ý", trên phần tất cả app.
 
 ![Menu Start: đã ghim, gợi ý, tất cả app](anh/start.png)
 
@@ -65,7 +65,7 @@ Hai bố cục, nhiều màu, chọn được phần nào hiện trên thanh.
 ### Còn nữa
 
 - **Video nổi:** bấm cụm nhạc trên thanh thì video đang phát hiện trong một cửa sổ nhỏ luôn nằm trên cùng, kéo và đổi cỡ được. Thu nhỏ trình duyệt thì video vẫn chạy.
-- **Hạn mức AI:** Claude Code, Codex, Antigravity.
+- **Hạn mức AI:** Claude Code, Codex, Antigravity. AI bật trước đứng trước.
 
 ## Cài
 
