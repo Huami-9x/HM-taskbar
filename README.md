@@ -4,18 +4,67 @@ Một app cho Windows 11 thay taskbar, bảng thông báo, công cụ chụp mà
 
 App không sửa file nào của Windows. Tắt app thì taskbar cũ hiện lại.
 
-![Bảng thông báo, lịch âm dương và nút chỉnh nhanh](anh/bang.png)
+![Thanh dưới màn hình: một thanh liền nền tím, nền tối, và ba cụm nổi](anh/thanh.png)
 
-![Viên thuốc: thông báo và trình phát nhạc](anh/vien.png)
+Ảnh trong trang này do chính app vẽ ra, với dữ liệu mẫu.
 
 ## Có gì
 
-- **Thanh dưới màn hình:** app ghim và app đang mở, khay icon (kéo ra thanh được), thời tiết, nhạc, CPU, RAM, GPU, tốc độ mạng, giờ có giây, âm lịch. Hai bố cục, nhiều màu, chọn được phần nào hiện.
-- **Viên thuốc** ở mép trên: thông báo, nhạc, âm lượng (lăn chuột để chỉnh). Bấm vào ra bảng thông báo, nhắc việc, ghi chú, kệ để file tạm, Wi-Fi, Bluetooth, độ sáng.
+### Thanh dưới màn hình
+
+App ghim và app đang mở, khay icon (kéo ra thanh được), thời tiết, nhạc, CPU, RAM, GPU, tốc độ mạng, giờ có giây, âm lịch. Bấm hình ngôi nhà ở góc phải để về desktop, bấm lần nữa thì cửa sổ hiện lại.
+
+Nhiệt độ đổi màu theo mức nóng: CPU vàng từ 80°C, đỏ từ 90°C; GPU vàng từ 75°C, đỏ từ 85°C.
+
+![Nhiệt độ CPU và GPU: xanh, vàng, đỏ](anh/nhiet-do.png)
+
+### Clipboard
+
+Giữ lại chữ và ảnh đã chép. Mục nào ghim thì còn nguyên sau khi bấm "Xoá hết" hay tắt app.
+
+![Clipboard với chữ và ảnh đã ghim](anh/clipboard.png)
+
+### Menu Start (tắt sẵn)
+
+Tìm app và mọi file trên các ổ NTFS. App mới cài và app vừa dùng nằm ở hàng "Gợi ý", trên phần tất cả app.
+
+![Menu Start: đã ghim, gợi ý, tất cả app](anh/start.png)
+
+### Viên thuốc và bảng thông báo
+
+Viên thuốc ở mép trên hiện thông báo, nhạc, âm lượng (lăn chuột để chỉnh).
+
+![Viên thuốc: thông báo và trình phát nhạc](anh/vien.png)
+
+Bấm vào ra bảng thông báo, nhắc việc, ghi chú, kệ để file tạm, lịch âm dương, Wi-Fi, Bluetooth, độ sáng.
+
+![Bảng thông báo, lịch âm dương và nút chỉnh nhanh](anh/bang.png)
+
+### Chụp màn hình: `PrtSc`
+
+Vẽ, làm mờ, đọc chữ tiếng Việt, ghim ảnh lên màn hình, chụp cuộn trang, quay video.
+
+![Thanh công cụ chụp màn hình](anh/chup.png)
+
+### Thông số máy và Quản lý máy: `Ctrl+Shift+Esc`
+
+Bấm cụm CPU hay GPU trên thanh để xem nhanh 60 giây gần nhất và app dùng nhiều nhất.
+
+![Bảng thông số máy](anh/thong-so.png)
+
+Trang Quản lý máy có tiến trình, biểu đồ, app chạy cùng Windows, và tìm app đang giữ file.
+
+![Trang Quản lý máy](anh/quan-ly.png)
+
+### Cài đặt
+
+Hai bố cục, nhiều màu, chọn được phần nào hiện trên thanh.
+
+![Cài đặt giao diện](anh/cai-dat.png)
+
+### Còn nữa
+
 - **Video nổi:** bấm cụm nhạc trên thanh thì video đang phát hiện trong một cửa sổ nhỏ luôn nằm trên cùng, kéo và đổi cỡ được. Thu nhỏ trình duyệt thì video vẫn chạy.
-- **Chụp màn hình** bằng `PrtSc`: vẽ, làm mờ, đọc chữ tiếng Việt, chụp cuộn trang, quay video.
-- **Quản lý máy** bằng `Ctrl+Shift+Esc`: tiến trình, biểu đồ, app chạy cùng Windows, tìm app đang giữ file.
-- **Menu Start** (tắt sẵn): tìm app và mọi file trên các ổ NTFS.
 - **Hạn mức AI:** Claude Code, Codex, Antigravity.
 
 ## Cài
@@ -39,6 +88,8 @@ App chính không chạy bằng quyền admin. Ba phần dưới đây cần quy
 ## Dữ liệu của bạn
 
 App không gửi dữ liệu của bạn đi đâu. Nó chỉ tự lên mạng để hỏi thời tiết từ [Open-Meteo](https://open-meteo.com), khi bạn đã chọn nơi. Phần hạn mức Antigravity gọi lệnh `agy` có sẵn trên máy.
+
+Mục Clipboard đã ghim được lưu thành file thường, không mã hoá, trong thư mục `ghim-clipboard` cạnh app. Đừng ghim mật khẩu.
 
 ## Build
 
