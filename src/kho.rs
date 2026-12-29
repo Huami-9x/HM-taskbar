@@ -255,6 +255,12 @@ fn khoi<R>(kieu: u32, f: impl FnOnce(&[u8]) -> R) -> Option<R> {
     }
 }
 
+/// Chữ đang nằm trong clipboard, cho người dùng tự dán: khác với kho, chữ app khác dặn đừng nhớ cũng lấy.
+pub fn chu_de_dan() -> Option<String> {
+    let _mo = Mo::thu()?;
+    khoi(CF_UNICODETEXT.0 as u32, |b| String::from_utf16_lossy(&b.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|c| *c != 0).take(1000).collect::<Vec<_>>()))
+}
+
 enum DocDuoc {
     Chu(String),
     Anh(Tam),

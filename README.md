@@ -26,9 +26,11 @@ Giữ lại chữ và ảnh đã chép. Mục nào ghim thì còn nguyên sau kh
 
 ### Menu Start (tắt sẵn)
 
-Tìm app và mọi file trên các ổ NTFS. Lọc theo đuôi bằng `ext:pdf;docx`, theo mẫu bằng `*.pdf`, và theo thư mục: `hợp đồng ext:pdf` ra mọi PDF nằm trong thư mục Hợp đồng. App mới cài và app vừa dùng nằm ở hàng "Gợi ý", trên phần tất cả app.
+Tìm app và mọi file trên các ổ NTFS. Lọc theo đuôi bằng `ext:pdf;docx`, theo mẫu bằng `*.pdf`, và theo thư mục: `hợp đồng ext:pdf` ra mọi PDF nằm trong thư mục Hợp đồng. App mới cài và app vừa dùng nằm ở hàng "Gợi ý", trên phần tất cả app. Nút "Hẹn giờ" tắt máy sau số giờ, phút, giây bạn điền, báo trước một phút.
 
 ![Menu Start: đã ghim, gợi ý, tất cả app](anh/start.png)
+
+![Hẹn giờ tắt máy: ba ô giờ, phút, giây](anh/hen-gio.png)
 
 ### Viên thuốc và bảng thông báo
 

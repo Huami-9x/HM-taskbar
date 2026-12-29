@@ -57,7 +57,7 @@ use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromWindow};
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
 use windows::Win32::System::Ole::OleInitialize;
 use windows::Win32::System::Power::{ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, SetThreadExecutionState};
 use windows::Win32::System::SystemInformation::GetSystemTimeAsFileTime;
@@ -351,6 +351,7 @@ impl App {
             self.dong_xem();
         }
         self.nhac_viec();
+        self.xem_hen_tat();
         if doi && !an {
             self.ve_thanh();
         }
@@ -681,7 +682,26 @@ fn bam_phim(phim: &[VIRTUAL_KEY]) {
 }
 
 /// Hiện menu tại con trỏ (menu của thanh thì mở lên trên thanh), trả về mã mục đã chọn, 0 là không chọn.
+/// Cho menu của Windows theo nền tối hay sáng của app. Hai hàm này của uxtheme không có tên, chỉ có số; bản Windows nào
+/// không có thì menu giữ màu cũ.
+fn mau_menu(toi: bool) {
+    unsafe {
+        let Ok(d) = LoadLibraryW(w!("uxtheme.dll")) else { return };
+        let ham = |so: usize| GetProcAddress(d, windows::core::PCSTR(so as *const u8));
+        if let (Some(dat), Some(lam_moi)) = (ham(135), ham(136)) {
+            let dat: extern "system" fn(i32) -> i32 = std::mem::transmute(dat);
+            let lam_moi: extern "system" fn() = std::mem::transmute(lam_moi);
+            // 2 là luôn tối, 3 là luôn sáng.
+            dat(if toi { 2 } else { 3 });
+            lam_moi();
+        }
+    }
+}
+
 fn menu(h: HWND, muc: &[(usize, &str, bool)]) -> usize {
+    if let Some(nen) = app(|a| a.c.bang().nen) {
+        mau_menu(mau::chu_tren(nen) == mau::Mau(0xFFFFFF));
+    }
     unsafe {
         let Ok(m) = CreatePopupMenu() else { return 0 };
         for (ma, ten, chon) in muc {
@@ -1157,7 +1177,11 @@ extern "system" fn tin_thanh(h: HWND, tin: u32, wp: WPARAM, lp: LPARAM) -> LRESU
                     bam_phim(&[VK_LWIN]);
                 }
             }
-            Some(Nut::Tim) => bam_phim(&[VK_LWIN, VK_S]),
+            Some(Nut::Tim) => {
+                if app(|a| a.c.menu_start && { a.mo_tim(); true }) != Some(true) {
+                    bam_phim(&[VK_LWIN, VK_S]);
+                }
+            }
             Some(Nut::Gio | Nut::ThongBao) => bang_tin::mo(false),
             Some(Nut::Desktop) => bam_phim(&[VK_LWIN, VK_D]),
             Some(Nut::ThoiTiet) => chon_noi(h),

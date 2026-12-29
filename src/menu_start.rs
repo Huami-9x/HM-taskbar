@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use windows::Data::Json::JsonObject;
 use windows::Win32::Foundation::*;
+use windows::Win32::System::Diagnostics::Debug::MessageBeep;
 use windows::Win32::System::Power::SetSuspendState;
 use windows::Win32::System::SystemInformation::GetSystemTimeAsFileTime;
 use windows::Win32::System::Shutdown::LockWorkStation;
@@ -57,6 +58,12 @@ pub enum Nut {
     OTim,
     XoaTim,
     CaiDat,
+    /// Mở ba ô hẹn giờ tắt máy; đang hẹn thì là huỷ hẹn.
+    Hen,
+    /// Ô giờ, phút, giây.
+    So(usize),
+    DatHen,
+    ThoiHen,
     Khoa,
     Ngu,
     Lai,
@@ -84,8 +91,90 @@ pub struct Start {
     nut: Vec<(O, Nut)>,
     re: Option<Nut>,
     phim: Option<Nut>,
-    /// Tắt máy và khởi động lại phải bấm hai lần.
+    /// Tắt máy, khởi động lại và huỷ hẹn phải bấm hai lần.
     hoi: Option<Nut>,
+    /// Đang điền giờ hẹn.
+    dien: Option<Dien>,
+    hen: Option<HenTat>,
+}
+
+/// Đang hẹn tắt máy. Tắt app là mất hẹn.
+struct HenTat {
+    luc: Instant,
+    /// "23:45".
+    gio: String,
+    da_bao: bool,
+}
+
+/// Ba ô giờ, phút, giây.
+#[derive(Default)]
+struct Dien {
+    o: [String; 3],
+    dang: usize,
+}
+
+impl Dien {
+    /// Đủ hai số thì sang ô kế; gõ vào ô đã đủ thì viết lại từ đầu.
+    fn go(&mut self, c: char) {
+        let (o, het) = (&mut self.o[self.dang], [23, 59, 59][self.dang]);
+        if !c.is_ascii_digit() {
+            return;
+        }
+        if o.len() >= 2 {
+            o.clear();
+        }
+        o.push(c);
+        if o.parse().is_ok_and(|n: u32| n > het) {
+            *o = het.to_string();
+        }
+        if o.len() == 2 && self.dang < 2 {
+            self.dang += 1;
+        }
+    }
+
+    fn xoa(&mut self) {
+        if self.o[self.dang].pop().is_none() && self.dang > 0 {
+            self.dang -= 1;
+            self.o[self.dang].pop();
+        }
+    }
+
+    fn giay(&self) -> u32 {
+        self.o.iter().fold(0, |t, o| t * 60 + o.parse::<u32>().unwrap_or(0))
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum Buoc {
+    Cho,
+    Bao,
+    Tat,
+    /// Máy ngủ qua giờ hẹn: vừa mở máy lên mà tắt thì mất việc của người dùng, nên bỏ hẹn.
+    Lo,
+}
+
+/// `con` là còn bao nhiêu giây, âm là đã quá giờ. Báo trước ít nhất nửa phút; hẹn dưới một phút thì coi như đã báo.
+fn buoc_hen(con: f32, da_bao: bool) -> Buoc {
+    match con {
+        c if c > 60.0 => Buoc::Cho,
+        c if c < if da_bao { -30.0 } else { 30.0 } => Buoc::Lo,
+        _ if !da_bao => Buoc::Bao,
+        c if c > 0.0 => Buoc::Cho,
+        _ => Buoc::Tat,
+    }
+}
+
+/// Giờ Việt Nam sau bấy nhiêu giây nữa, "23:45".
+fn gio_sau(giay: u32) -> String {
+    let nay = unsafe { GetSystemTimeAsFileTime() };
+    let v = ((nay.dwHighDateTime as u64) << 32 | nay.dwLowDateTime as u64) + giay as u64 * 10_000_000;
+    let t = crate::gio_viet_nam(FILETIME { dwLowDateTime: v as u32, dwHighDateTime: (v >> 32) as u32 });
+    format!("{:02}:{:02}", t.wHour, t.wMinute)
+}
+
+/// Không có /f: app nào còn việc chưa lưu thì Windows dừng lại hỏi.
+fn tat_may(kieu: &str) {
+    _ = std::process::Command::new("shutdown").args([kieu, "/t", "0"]).creation_flags(CREATE_NO_WINDOW.0).spawn();
 }
 
 #[derive(Debug, PartialEq)]
@@ -314,10 +403,40 @@ fn ve(k: &mut Khung<Nut>, b: BoCuc, s: &Start) -> Vec<(String, String)> {
     k.nut_chu(Nut::CaiDat, o(LE, y, 84.0, 44.0), bo, "Cài đặt", false);
     if let Some(n) = s.hoi {
         return {
-            k.nut_chu(n, o(RONG - LE - 330.0, y, 330.0, 44.0), bo, if n == Nut::Tat { "Bấm lần nữa để tắt máy" } else { "Bấm lần nữa để khởi động lại" }, true);
+            let chu = match (n, &s.hen) {
+                (Nut::Hen, Some(h)) => format!("Bấm lần nữa để huỷ hẹn tắt lúc {}", h.gio),
+                (Nut::Tat, _) => "Bấm lần nữa để tắt máy".into(),
+                _ => "Bấm lần nữa để khởi động lại".to_string(),
+            };
+            k.nut_chu(n, o(RONG - LE - 330.0, y, 330.0, 44.0), bo, &chu, true);
             can
         };
     }
+    if let Some(d) = &s.dien {
+        let mut x = RONG - LE - 446.0;
+        for (i, ten) in ["giờ", "phút", "giây"].into_iter().enumerate() {
+            let (r, dang) = (o(x, y, 48.0, 44.0), d.dang == i);
+            let chu = o(x + 14.0, y, 30.0, 44.0);
+            k.v.dac(r, bo, m.nen2);
+            if dang && s.nhay {
+                k.con_tro(&d.o[i], chu, 16.0);
+            }
+            if d.o[i].is_empty() {
+                k.v.chu("0", o(chu.left + if dang { 4.0 } else { 0.0 }, y, 26.0, 44.0), 16.0, Net::Thuong, Can::Trai, m.phu);
+            } else {
+                k.v.chu(&d.o[i], chu, 16.0, Net::Thuong, Can::Trai, m.chu);
+            }
+            k.v.vien(r, bo, if dang { 1.5 } else { 1.0 }, if dang { m.nhan } else { m.vien });
+            k.v.chu(ten, o(x + 53.0, y, 36.0, 44.0), 14.0, Net::Thuong, Can::Trai, m.chu);
+            k.nut.push((r, Nut::So(i)));
+            x += 90.0;
+        }
+        k.nut_chu(Nut::DatHen, o(x, y, 96.0, 44.0), bo, "Hẹn tắt", true);
+        k.nut_chu(Nut::ThoiHen, o(x + 104.0, y, 72.0, 44.0), bo, "Huỷ", false);
+        return can;
+    }
+    let hen = s.hen.as_ref().map(|h| format!("Tắt {}", h.gio));
+    k.nut_chu(Nut::Hen, o(RONG - LE - 466.0, y, 88.0, 44.0), bo, hen.as_deref().unwrap_or("Hẹn giờ"), hen.is_some());
     let r = o(LE, 20.0, RONG - 2.0 * LE, 44.0);
     let mut x = RONG - LE - 370.0;
     for (n, ten, day) in [(Nut::Khoa, "Khoá", 68.0), (Nut::Ngu, "Ngủ", 64.0), (Nut::Lai, "Khởi động lại", 126.0), (Nut::Tat, "Tắt máy", 88.0)] {
@@ -332,13 +451,22 @@ fn khoa(muc: &str) -> String {
     format!("start:{muc}")
 }
 
+/// Câu tìm dài nhất bao nhiêu chữ.
+const DAI: usize = 40;
+
+/// Nối chữ dán vào câu tìm: xuống dòng và tab thành khoảng trắng, quá dài thì cắt.
+fn noi_chu(t: String, dan: &str) -> String {
+    let dan = dan.split_whitespace().collect::<Vec<_>>().join(" ");
+    t.chars().chain(dan.chars().filter(|c| !c.is_control())).take(DAI).collect()
+}
+
 fn khoa_tep(duong: &str) -> String {
     format!("tep:{duong}")
 }
 
 impl Start {
     pub fn moi(h: HWND) -> Start {
-        Start { h, mo: false, dong_luc: Instant::now(), tim: String::new(), go: false, nhay: true, dau: 0, ds: Vec::new(), ghim: 0, goi_y: 0, tep: KetQua::default(), nut: Vec::new(), re: None, phim: None, hoi: None }
+        Start { h, mo: false, dong_luc: Instant::now(), tim: String::new(), go: false, nhay: true, dau: 0, ds: Vec::new(), ghim: 0, goi_y: 0, tep: KetQua::default(), nut: Vec::new(), re: None, phim: None, hoi: None, dien: None, hen: None }
     }
 
     fn xep(&mut self, ghim: &Option<Vec<String>>) {
@@ -364,7 +492,7 @@ impl Start {
     }
 
     fn tim_moi(&mut self, t: String, ghim: &Option<Vec<String>>) {
-        (self.tim, self.nhay, self.dau, self.re, self.phim, self.hoi) = (t, true, 0, None, None, None);
+        (self.tim, self.nhay, self.dau, self.re, self.phim, self.hoi, self.dien) = (t, true, 0, None, None, None, None);
         self.xep(ghim);
         if self.tim.trim().is_empty() {
             self.tep = KetQua::default();
@@ -406,6 +534,15 @@ impl App {
             let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
             let _ = SetForegroundWindow(h);
             SetTimer(Some(h), 1, GetCaretBlinkTime(), None);
+        }
+    }
+
+    /// Nút kính lúp: cùng bảng với nút Start, con trỏ nằm sẵn trong ô tìm.
+    pub fn mo_tim(&mut self) {
+        self.mo_start();
+        if self.start.mo {
+            self.start.go = true;
+            self.ve_start();
         }
     }
 
@@ -455,7 +592,7 @@ impl App {
     }
 
     fn bam_start(&mut self, n: Nut) {
-        let hoi = self.start.hoi.take();
+        let (hoi, dien) = (self.start.hoi.take(), self.start.dien.take());
         match n {
             Nut::App(i) => {
                 if let Some((_, muc)) = self.start.ds.get(i) {
@@ -481,22 +618,89 @@ impl App {
                 return self.ve_start();
             }
             Nut::CaiDat => self.mo_cai_dat(),
+            Nut::Hen if self.start.hen.is_none() => {
+                (self.start.dien, self.start.phim, self.start.nhay) = (Some(Dien::default()), None, true);
+                return self.ve_start();
+            }
+            Nut::So(i) => {
+                self.start.dien = dien.map(|d| Dien { dang: i, ..d });
+                return self.ve_start();
+            }
+            Nut::DatHen => {
+                match dien.as_ref().map_or(0, Dien::giay) {
+                    // Chưa điền gì thì ở lại cho điền.
+                    0 => self.start.dien = dien,
+                    giay => self.hen_tat(giay),
+                }
+                return self.ve_start();
+            }
+            Nut::ThoiHen => return self.ve_start(),
             Nut::Khoa => _ = unsafe { LockWorkStation() },
             // Ngủ xong hàm này mới trở về, nên không để nó giữ luồng cửa sổ.
             Nut::Ngu => _ = std::thread::spawn(|| unsafe { SetSuspendState(0, 0, 0) }),
-            Nut::Lai | Nut::Tat if hoi != Some(n) => {
+            Nut::Lai | Nut::Tat | Nut::Hen if hoi != Some(n) => {
                 self.start.hoi = Some(n);
                 self.start.phim = self.start.phim.map(|_| n);
                 return self.ve_start();
             }
-            // Không có /f: app nào còn việc chưa lưu thì Windows dừng lại hỏi.
-            Nut::Lai | Nut::Tat => _ = std::process::Command::new("shutdown").args([if n == Nut::Tat { "/s" } else { "/r" }, "/t", "0"]).creation_flags(CREATE_NO_WINDOW.0).spawn(),
+            Nut::Hen => {
+                self.hen_tat(0);
+                return self.ve_start();
+            }
+            Nut::Lai | Nut::Tat => tat_may(if n == Nut::Tat { "/s" } else { "/r" }),
         }
         self.dong_start();
     }
 
+    /// `giay` là 0 thì huỷ hẹn.
+    fn hen_tat(&mut self, giay: u32) {
+        self.start.hen = (giay > 0).then(|| HenTat { luc: Instant::now() + Duration::from_secs(giay as u64), gio: gio_sau(giay), da_bao: giay <= 60 });
+        match &self.start.hen {
+            Some(h) => {
+                let gio = format!("Máy sẽ tắt lúc {}", h.gio);
+                self.nhan(&gio, "Muốn huỷ thì bấm lại nút đó trong Start", "");
+            }
+            None => self.nhan("Đã huỷ hẹn tắt máy", "", ""),
+        }
+    }
+
+    /// Gọi mỗi giây.
+    pub fn xem_hen_tat(&mut self) {
+        let Some(h) = &mut self.start.hen else { return };
+        let nay = Instant::now();
+        let con = h.luc.saturating_duration_since(nay).as_secs_f32() - nay.saturating_duration_since(h.luc).as_secs_f32();
+        match buoc_hen(con, h.da_bao) {
+            Buoc::Cho => {}
+            Buoc::Bao => {
+                h.da_bao = true;
+                let huy = format!("Muốn huỷ: mở Start, bấm nút \"Tắt {}\"", h.gio);
+                self.nhan("Máy sắp tắt, còn chưa tới 1 phút", &huy, "");
+                let _ = unsafe { MessageBeep(MB_ICONASTERISK) };
+            }
+            Buoc::Tat => {
+                self.start.hen = None;
+                tat_may("/s");
+            }
+            Buoc::Lo => {
+                self.start.hen = None;
+                self.nhan("Đã bỏ hẹn tắt máy", "Máy ngủ qua giờ hẹn", "");
+            }
+        }
+    }
+
     fn go_start(&mut self, v: VIRTUAL_KEY) {
         let s = &mut self.start;
+        if let Some(d) = &mut s.dien {
+            let lui = v == VK_LEFT || v == VK_TAB && unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
+            match v {
+                VK_ESCAPE => s.dien = None,
+                VK_RETURN => return self.bam_start(Nut::DatHen),
+                VK_TAB | VK_LEFT | VK_RIGHT => d.dang = (d.dang + if lui { 2 } else { 1 }) % 3,
+                _ => return,
+            }
+            s.nhay = true;
+            return self.ve_start();
+        }
         let huong = match v {
             VK_ESCAPE if s.hoi.is_some() => {
                 s.hoi = None;
@@ -630,7 +834,7 @@ pub extern "system" fn tin_start(h: HWND, tin: u32, wp: WPARAM, lp: LPARAM) -> L
         WM_MOUSELEAVE => _ = app(|a| re(a, None)),
         WM_TIMER => {
             app(|a| {
-                if a.start.go {
+                if a.start.go || a.start.dien.is_some() {
                     a.start.nhay = !a.start.nhay;
                     a.ve_start();
                 }
@@ -651,10 +855,24 @@ pub extern "system" fn tin_start(h: HWND, tin: u32, wp: WPARAM, lp: LPARAM) -> L
         WM_KEYDOWN => _ = app(|a| a.go_start(VIRTUAL_KEY(wp.0 as u16))),
         WM_CHAR => {
             app(|a| {
+                if let Some(d) = &mut a.start.dien {
+                    match char::from_u32(wp.0 as u32) {
+                        Some('\u{8}') => d.xoa(),
+                        Some(c) => d.go(c),
+                        None => {}
+                    }
+                    a.start.nhay = true;
+                    return a.ve_start();
+                }
                 let mut t = a.start.tim.clone();
                 match char::from_u32(wp.0 as u32) {
                     Some('\u{8}') => _ = t.pop(),
-                    Some(c) if !c.is_control() && t.chars().count() < 40 => t.push(c),
+                    // Ctrl+V.
+                    Some('\u{16}') => match crate::kho::chu_de_dan() {
+                        Some(d) => t = noi_chu(t, &d),
+                        None => return,
+                    },
+                    Some(c) if !c.is_control() && t.chars().count() < DAI => t.push(c),
                     _ => return,
                 }
                 a.start.go = true;
@@ -759,9 +977,10 @@ mod tests {
     fn ve_ra_anh() {
         let (v, mut a) = (Ve::mo().unwrap(), crate::anh_chup::Tam::moi(1220, 680).unwrap());
         let app = ds(&["Google Chrome", "Zalo", "Cài đặt Android", "Chạy chương trình bất kỳ trong hộp", "Paint", "HM Ai Office (bản zip cũ)", "Claude"]);
+        let dien = std::env::var("DIEN").is_ok();
         for (i, (tim, go, re)) in [("", false, Some(Nut::OTim)), ("hợp đồng", true, Some(Nut::Chua(1)))].into_iter().enumerate() {
             let tep = tep_mau(if go { 9 } else { 0 }, tim);
-            let s = Start { ds: app[..if go { 2 } else { 7 }].to_vec(), ghim: if go { 0 } else { 3 }, goi_y: if go { 0 } else { 2 }, tim: tim.into(), go, tep, ..Start::moi(HWND::default()) };
+            let s = Start { ds: app[..if go { 2 } else { 7 }].to_vec(), ghim: if go { 0 } else { 3 }, goi_y: if go { 0 } else { 2 }, tim: tim.into(), go, tep, hen: go.then(|| HenTat { luc: Instant::now(), gio: "23:45".into(), da_bao: false }), dien: dien.then(|| Dien { o: if go { ["1".into(), "30".into(), String::new()] } else { Default::default() }, dang: if go { 1 } else { 0 } }), ..Start::moi(HWND::default()) };
             let nho = crate::anh_chup::Tam::moi(RONG as i32, CAO as i32).unwrap();
             let r = RECT { left: 0, top: 0, right: RONG as i32, bottom: CAO as i32 };
             let mut k = Khung::moi(&v, CaiDat { nen: "toi".into(), nhan: "#0078D4".into(), ..Default::default() }.bang(), re, None);
@@ -778,8 +997,8 @@ mod tests {
     #[test]
     fn nut_du_lon_va_khong_de_nhau() {
         let v = Ve::mo().unwrap();
-        for (hoi, app, it_nhat) in [(None, 80, 16), (Some(Nut::Tat), 80, 16), (None, 3, 3 + 2 * 7)] {
-            let s = Start { ds: ds(&vec!["App có tên rất là dài dòng"; app]), ghim: if app > 3 { 13 } else { 0 }, hoi, tim: "a".into(), tep: tep_mau(60, "a"), ..Start::moi(HWND::default()) };
+        for (hoi, app, it_nhat, dien) in [(None, 80, 16, false), (Some(Nut::Tat), 80, 16, false), (None, 3, 3 + 2 * 7, false), (None, 80, 16, true)] {
+            let s = Start { ds: ds(&vec!["App có tên rất là dài dòng"; app]), ghim: if app > 3 { 13 } else { 0 }, hoi, tim: "a".into(), tep: tep_mau(60, "a"), dien: dien.then(Dien::default), ..Start::moi(HWND::default()) };
             let mut k = Khung::moi(&v, CaiDat::default().bang(), None, None);
             assert!(!ve(&mut k, BoCuc::BaCum, &s).is_empty());
             assert!(k.nut.len() >= it_nhat);
@@ -789,6 +1008,37 @@ mod tests {
                 assert!(k.nut[i + 1..].iter().all(|(q, b)| khac(q) || matches!((n, b), (Nut::Chua(x), Nut::Tep(y)) if x == y)), "{n:?}");
             }
         }
+    }
+
+    #[test]
+    fn hen_tat_may() {
+        let ds = [(61.0, false), (60.0, false), (31.0, false), (59.0, true), (0.5, true), (0.0, true), (-2.0, true)].map(|(c, b)| buoc_hen(c, b));
+        assert_eq!(ds, [Buoc::Cho, Buoc::Bao, Buoc::Bao, Buoc::Cho, Buoc::Cho, Buoc::Tat, Buoc::Tat]);
+        // Máy vừa ngủ dậy: chưa kịp báo, hoặc báo rồi mới ngủ.
+        assert_eq!([(10.0, false), (-1.0, false), (-9000.0, false), (-31.0, true), (-9000.0, true)].map(|(c, b)| buoc_hen(c, b)), [const { Buoc::Lo }; 5]);
+    }
+
+    #[test]
+    fn dien_gio_hen() {
+        let go = |t: &str| {
+            let mut d = Dien::default();
+            t.chars().for_each(|c| if c == '<' { d.xoa() } else if c == '>' { d.dang += 1 } else { d.go(c) });
+            (d.o.join(":"), d.dang, d.giay())
+        };
+        assert_eq!(go("013005"), ("01:30:05".into(), 2, 5405));
+        assert_eq!(go(">45"), (":45:".into(), 2, 2700));
+        assert_eq!(go("1>5"), ("1:5:".into(), 1, 3900));
+        assert_eq!(go("997777"), ("23:59:59".into(), 2, 86399), "qua muc thi ve muc lon nhat");
+        assert_eq!(go("01300512"), ("01:30:12".into(), 2, 5412), "o da du thi viet lai");
+        assert_eq!(go("0130<<<<a -"), ("::".into(), 0, 0));
+        assert_eq!(go(""), ("::".into(), 0, 0));
+    }
+
+    #[test]
+    fn dan_vao_o_tim() {
+        assert_eq!(noi_chu("ext:pdf ".into(), "  Hợp đồng\r\n\tthuê\u{0} nhà \r\n"), "ext:pdf Hợp đồng thuê nhà");
+        assert_eq!(noi_chu("a".into(), &"ộ".repeat(99)).chars().count(), DAI);
+        assert_eq!(noi_chu("a ".into(), " \r\n"), "a ");
     }
 
     /// Chạy: cargo test doc_app_that -- --ignored --nocapture
