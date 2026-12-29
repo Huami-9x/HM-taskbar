@@ -12,7 +12,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use crate::cai_dat::BoCuc;
 use crate::mau::Mau;
 use crate::may::{LICH_SU, SO_GIAY, So, ram_tong};
-use crate::thanh::Nut as NutThanh;
+use crate::thanh::{MOC_CPU, MOC_GPU, Nut as NutThanh, mau_nhiet};
 use crate::tien_trinh::{self as tt, Id, NHOM, Nhom, dung_luong, phan_tram};
 use crate::ve::{Can, Huong, Khung, Net, O, di, o, tim};
 use crate::{App, app, diem, gui, mo_quan_ly, quyen, theo_doi_chuot};
@@ -77,7 +77,7 @@ fn ngon_nhat(mut ds: Vec<Nhom>, ram: u64) -> Vec<Nhom> {
     ds
 }
 
-fn bieu_do(k: &Khung<Nut>, r: O, ten: &str, chu: &str, ds: &[f32]) {
+fn bieu_do(k: &Khung<Nut>, r: O, ten: &str, chu: &str, nhiet: Option<(String, Mau)>, ds: &[f32]) {
     let (m, cao, buoc) = (k.m, r.bottom - r.top, (r.right - r.left) / (SO_GIAY - 1) as f32);
     k.v.trong_khung_bo(r, 6.0, 1.0, || {
         k.v.dac(r, 0.0, m.nen2);
@@ -90,8 +90,12 @@ fn bieu_do(k: &Khung<Nut>, r: O, ten: &str, chu: &str, ds: &[f32]) {
             k.v.duong_gay(&duong, 1.5, m.nhan);
         }
     });
-    let d = o(r.left + 7.0, r.top + 3.0, r.right - r.left - 14.0, 16.0);
+    let mut d = o(r.left + 7.0, r.top + 3.0, r.right - r.left - 14.0, 16.0);
     k.v.chu(ten, d, 12.0, Net::Thuong, Can::Trai, m.chu);
+    if let Some((t, mau)) = nhiet {
+        k.v.chu(&t, d, 12.0, Net::Dam, Can::Phai, mau);
+        d.right -= k.v.rong(&t, 12.0, Net::Dam) + 5.0;
+    }
     k.v.chu(chu, d, 12.0, Net::Dam, Can::Phai, m.chu);
 }
 
@@ -109,19 +113,19 @@ fn ve(k: &mut Khung<Nut>, b: BoCuc, ti_le: f32, ls: &[So], nhiet: Option<u32>, h
     k.v.chu("60 giây gần nhất", o(18.0 + k.v.rong(ten, 16.0, Net::Dam) + 8.0, 17.0, 200.0, 24.0), 14.0, Net::Thuong, Can::Trai, m.phu);
 
     let nay = ls.last().copied().unwrap_or_default();
-    let co_do = |v: u32, t: Option<u32>| t.map_or(format!("{v}%"), |t| format!("{v}% · {t}°C"));
-    let gpu = nay.gpu.map_or(["--".into(), "--".into()], |g| [co_do(g.dung, g.nhiet), format!("{}%", g.vram)]);
+    let co_do = |t: Option<u32>, moc| t.map(|t| (format!("{t}°C"), mau_nhiet(&m, t, moc)));
+    let gpu = nay.gpu.map_or(["--".into(), "--".into()], |g| [g.dung, g.vram].map(|v| format!("{v}%")));
     let [chu_gpu, chu_vram] = gpu;
     let lay = |f: fn(&So) -> u32| ls.iter().map(|s| f(s) as f32).collect::<Vec<_>>();
-    let bon: [(&str, String, Vec<f32>); 4] = [
-        ("CPU", co_do(nay.cpu, nhiet), lay(|s| s.cpu)),
-        ("RAM", format!("{}%", nay.ram), lay(|s| s.ram)),
-        ("GPU", chu_gpu, lay(|s| s.gpu.map_or(0, |g| g.dung))),
-        ("VRAM", chu_vram, lay(|s| s.gpu.map_or(0, |g| g.vram))),
+    let bon: [(&str, String, Option<(String, Mau)>, Vec<f32>); 4] = [
+        ("CPU", format!("{}%", nay.cpu), co_do(nhiet, MOC_CPU), lay(|s| s.cpu)),
+        ("RAM", format!("{}%", nay.ram), None, lay(|s| s.ram)),
+        ("GPU", chu_gpu, co_do(nay.gpu.and_then(|g| g.nhiet), MOC_GPU), lay(|s| s.gpu.map_or(0, |g| g.dung))),
+        ("VRAM", chu_vram, None, lay(|s| s.gpu.map_or(0, |g| g.vram))),
     ];
     // CPU và GPU có thêm nhiệt độ nên cần rộng hơn.
-    for ((ten, chu, ds), (x, rong)) in bon.iter().zip([(18.0, 122.0), (148.0, 88.0), (244.0, 122.0), (374.0, 88.0)]) {
-        bieu_do(k, o(x, 52.0, rong, 42.0), ten, chu, ds);
+    for ((ten, chu, nhiet, ds), (x, rong)) in bon.into_iter().zip([(18.0, 122.0), (148.0, 88.0), (244.0, 122.0), (374.0, 88.0)]) {
+        bieu_do(k, o(x, 52.0, rong, 42.0), ten, &chu, nhiet, &ds);
     }
 
     for (t, x, can) in [("App dùng nhiều nhất", 18.0, Can::Trai), ("CPU", 230.0, Can::Phai), ("RAM", 310.0, Can::Phai)] {
@@ -375,7 +379,7 @@ mod tests {
                 }
             }
         }
-        for (chu, ten, rong) in [("100% · 100°C", "GPU", 108.0), ("100%", "VRAM", 74.0)] {
+        for (chu, ten, rong) in [("100%  100°C", "GPU", 108.0), ("100%", "VRAM", 74.0)] {
             let can = v.rong(chu, 12.0, Net::Dam) + v.rong(ten, 12.0, Net::Thuong);
             assert!(can < rong, "so dai nhat phai vua o bieu do: {can} trong {rong}");
         }

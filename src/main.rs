@@ -425,6 +425,7 @@ impl App {
                     Some((v, false)) => format!("Âm lượng {v}%"),
                 },
                 Nut::ThongBao => "Thông báo".into(),
+                Nut::Desktop => "Về màn hình desktop".into(),
                 Nut::Cpu | Nut::Gpu => "Thông số máy".into(),
                 Nut::Ai => {
                     let ds = self.ds_ai();
@@ -1155,6 +1156,7 @@ extern "system" fn tin_thanh(h: HWND, tin: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             }
             Some(Nut::Tim) => bam_phim(&[VK_LWIN, VK_S]),
             Some(Nut::Gio | Nut::ThongBao) => bang_tin::mo(false),
+            Some(Nut::Desktop) => bam_phim(&[VK_LWIN, VK_D]),
             Some(Nut::ThoiTiet) => chon_noi(h),
             Some(Nut::Nhac) => _ = app(App::bam_video),
             Some(n @ (Nut::Lui | Nut::Phat | Nut::Toi)) => _ = app(|a| a.nhac.send(match n { Nut::Lui => Lenh::Lui, Nut::Phat => Lenh::Phat, _ => Lenh::Toi })),

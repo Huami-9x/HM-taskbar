@@ -1,5 +1,6 @@
 //! Menu Start của app, chỉ mở khi người dùng bật trong Cài đặt. Phím Windows vẫn mở Start của Windows.
 
+use std::collections::HashMap;
 use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::sync::Mutex;
@@ -9,6 +10,7 @@ use std::time::{Duration, Instant};
 use windows::Data::Json::JsonObject;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::Power::SetSuspendState;
+use windows::Win32::System::SystemInformation::GetSystemTimeAsFileTime;
 use windows::Win32::System::Shutdown::LockWorkStation;
 use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
@@ -19,7 +21,7 @@ use windows::core::HSTRING;
 use crate::cai_dat::BoCuc;
 use crate::thanh::Nut as NutThanh;
 use crate::tim_file::{self, DA_THAY, KQ, KetQua};
-use crate::ung_dung::{self, HINH, Viec};
+use crate::ung_dung::{self, HINH, Moc, Viec};
 use crate::ve::{Can, Huong, Khung, Net, O, di, o, tim};
 use crate::{App, app, diem, gui, menu, theo_doi_chuot};
 
@@ -38,6 +40,11 @@ const DAY: f32 = CAO - 76.0;
 
 /// Tên và cách mở, theo thứ tự chữ cái.
 static APP: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+/// Lúc cài và lần dùng cuối của từng app, theo cách mở.
+static MOC: Mutex<Option<HashMap<String, Moc>>> = Mutex::new(None);
+/// App cài trong bấy nhiêu ngày mà chưa mở lần nào thì là app mới, và gợi ý nhiều nhất bấy nhiêu app như vậy.
+const NGAY_MOI: u64 = 7;
+const MOI_TOI_DA: usize = 3;
 /// Danh sách ghim lấy từ Start của Windows, chỉ một lần khi app chưa có danh sách riêng.
 static GHIM_WIN: Mutex<Option<Vec<String>>> = Mutex::new(None);
 
@@ -70,6 +77,8 @@ pub struct Start {
     ds: Vec<(String, String)>,
     /// Bao nhiêu mục đầu của `ds` là app ghim.
     ghim: usize,
+    /// Tiếp theo là bao nhiêu app gợi ý.
+    goi_y: usize,
     /// File và thư mục tìm được, của câu tìm gần nhất.
     tep: KetQua,
     nut: Vec<(O, Nut)>,
@@ -87,9 +96,9 @@ enum Dong {
     Tep(usize),
 }
 
-fn cac_dong(ghim: usize, tong: usize, tep: Option<usize>) -> Vec<Dong> {
+fn cac_dong(ghim: usize, goi_y: usize, tong: usize, tep: Option<usize>) -> Vec<Dong> {
     let mut ra = Vec::new();
-    for (ten, tu, den) in [("Đã ghim", 0, ghim), (if tep.is_some() { "App" } else { "Tất cả app" }, ghim, tong)] {
+    for (ten, tu, den) in [("Đã ghim", 0, ghim), ("Gợi ý", ghim, ghim + goi_y), (if tep.is_some() { "App" } else { "Tất cả app" }, ghim + goi_y, tong)] {
         if tu < den {
             ra.push(Dong::Chu(ten));
             ra.extend((tu..den).step_by(COT).map(|i| Dong::App(i..(i + COT).min(den))));
@@ -121,6 +130,22 @@ fn ds_ghim(ghim: &[String], ds: &[(String, String)]) -> Vec<(String, String)> {
         (f.extension()?.eq_ignore_ascii_case("lnk") && f.exists()).then(|| (f.file_stem().unwrap_or_default().to_string_lossy().into_owned(), m.clone()))
     };
     ghim.iter().filter_map(|m| ds.iter().find(|a| a.1.eq_ignore_ascii_case(m)).cloned().or_else(|| lnk(m))).collect()
+}
+
+/// Một hàng gợi ý: app mới cài chưa mở lần nào đứng trước, rồi app vừa dùng gần đây. App đã ghim thì có sẵn ở trên rồi.
+fn goi_y(ds: &[(String, String)], ghim: &[(String, String)], moc: &HashMap<String, Moc>, nay: u64) -> Vec<(String, String)> {
+    // Trình gỡ, trang hướng dẫn đi kèm và chính app này thì không phải app mới.
+    let la_app = |(ten, muc): &(String, String)| {
+        let (t, m) = (khong_dau(ten), muc.trim_start_matches("shell:AppsFolder\\").to_lowercase());
+        let go = t.contains("uninstall") || t.starts_with("go cai dat") || t.starts_with("go bo ");
+        !go && (!m.contains('\\') || m.ends_with(".exe")) && !m.contains(r"\thanh-rieng") && !m.contains("://")
+    };
+    let mut ung: Vec<_> = ds.iter().filter(|a| !ghim.iter().any(|g| g.1.eq_ignore_ascii_case(&a.1))).filter_map(|a| Some((a, *moc.get(&a.1)?))).collect();
+    ung.sort_by_key(|(_, m)| std::cmp::Reverse(m.cai));
+    let moi: Vec<_> = ung.iter().filter(|(a, m)| m.dung == 0 && la_app(a) && m.cai + NGAY_MOI * 24 * 3600 * 10_000_000 > nay).take(MOI_TOI_DA).map(|x| x.0).collect();
+    ung.sort_by_key(|(_, m)| std::cmp::Reverse(m.dung));
+    let dung = ung.iter().filter(|(_, m)| m.dung > 0).map(|x| x.0);
+    moi.into_iter().chain(dung).take(COT).cloned().collect()
 }
 
 /// Các app đang ghim ở Start của Windows, qua lệnh xuất bố cục có sẵn trong Windows.
@@ -313,7 +338,7 @@ fn khoa_tep(duong: &str) -> String {
 
 impl Start {
     pub fn moi(h: HWND) -> Start {
-        Start { h, mo: false, dong_luc: Instant::now(), tim: String::new(), go: false, nhay: true, dau: 0, ds: Vec::new(), ghim: 0, tep: KetQua::default(), nut: Vec::new(), re: None, phim: None, hoi: None }
+        Start { h, mo: false, dong_luc: Instant::now(), tim: String::new(), go: false, nhay: true, dau: 0, ds: Vec::new(), ghim: 0, goi_y: 0, tep: KetQua::default(), nut: Vec::new(), re: None, phim: None, hoi: None }
     }
 
     fn xep(&mut self, ghim: &Option<Vec<String>>) {
@@ -321,16 +346,21 @@ impl Start {
         if self.tim.trim().is_empty() {
             self.ds = ds_ghim(ghim.as_deref().unwrap_or_default(), &ds);
             self.ghim = self.ds.len();
+            let nay = unsafe { GetSystemTimeAsFileTime() };
+            let nay = (nay.dwHighDateTime as u64) << 32 | nay.dwLowDateTime as u64;
+            let them = MOC.lock().unwrap().as_ref().map(|m| goi_y(&ds, &self.ds, m, nay)).unwrap_or_default();
+            self.goi_y = them.len();
+            self.ds.extend(them);
             self.ds.extend(ds.iter().cloned());
         } else {
-            (self.ds, self.ghim) = (loc(&ds, &self.tim), 0);
+            (self.ds, self.ghim, self.goi_y) = (loc(&ds, &self.tim), 0, 0);
             // Hai hàng app khớp nhất, để file bên dưới còn thấy được.
             self.ds.truncate(2 * COT);
         }
     }
 
     fn cac_dong(&self) -> Vec<Dong> {
-        cac_dong(self.ghim, self.ds.len(), (!self.tim.trim().is_empty()).then_some(self.tep.ds.len()))
+        cac_dong(self.ghim, self.goi_y, self.ds.len(), (!self.tim.trim().is_empty()).then_some(self.tep.ds.len()))
     }
 
     fn tim_moi(&mut self, t: String, ghim: &Option<Vec<String>>) {
@@ -358,6 +388,7 @@ impl App {
         let chua_ghim = self.c.ghim_start.is_none();
         std::thread::spawn(move || {
             let ds = ung_dung::moi_app();
+            *MOC.lock().unwrap() = Some(ung_dung::doc_moc(&ds));
             *APP.lock().unwrap() = ds.clone();
             gui(so, TIN_MOI);
             if chua_ghim {
@@ -654,12 +685,45 @@ mod tests {
         let t = |c: &str| loc(&d, c).into_iter().map(|x| x.0).collect::<Vec<_>>();
         assert_eq!((t("may ti"), t("CHR"), t("ĐIỀU"), t("xyz").len()), (vec!["Máy tính".into()], vec!["Google Chrome".into()], vec!["Bảng điều khiển".into()], 0));
         assert_eq!(t("p"), ["Paint", "Character Map"]);
-        assert_eq!(cac_dong(2, 9, None), [Dong::Chu("Đã ghim"), Dong::App(0..2), Dong::Chu("Tất cả app"), Dong::App(2..8), Dong::App(8..9)]);
-        assert_eq!(cac_dong(0, 0, None), []);
-        assert_eq!(cac_dong(0, 1, Some(2)), [Dong::Chu("App"), Dong::App(0..1), Dong::ChuTep, Dong::Tep(0), Dong::Tep(1)]);
+        assert_eq!(cac_dong(2, 3, 6, None), [Dong::Chu("Đã ghim"), Dong::App(0..2), Dong::Chu("Gợi ý"), Dong::App(2..5), Dong::Chu("Tất cả app"), Dong::App(5..6)]);
+        assert_eq!(cac_dong(2, 0, 9, None), [Dong::Chu("Đã ghim"), Dong::App(0..2), Dong::Chu("Tất cả app"), Dong::App(2..8), Dong::App(8..9)]);
+        assert_eq!(cac_dong(0, 0, 0, None), []);
+        assert_eq!(cac_dong(0, 0, 1, Some(2)), [Dong::Chu("App"), Dong::App(0..1), Dong::ChuTep, Dong::Tep(0), Dong::Tep(1)]);
         assert_eq!([0, 999, 1000, 1234567].map(so), ["0", "999", "1.000", "1.234.567"]);
         let d = [("Command Prompt".into(), "shell:AppsFolder\\{1AC14E77}\\cmd.exe".into()), ("Cmdlet".into(), "x".into())];
         assert_eq!(loc(&d, "cmd").iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), ["Cmdlet", "Command Prompt"], "go ten file chay cung ra");
+    }
+
+    #[test]
+    fn goi_y_app_moi_va_vua_dung() {
+        let ngay = 24 * 3600 * 10_000_000u64;
+        let nay = 100 * ngay;
+        let d = ds(&["Cũ", "Mới 1", "Mới 2", "Mới 3", "Mới 4", "Gỡ cài đặt Mới 1", "C:\\Git\\ReleaseNotes.html", "Ghim", "Dùng xưa", "Vừa dùng", "Mới mà đã mở", "Dùng nữa"]);
+        let m = |cai, dung| Moc { cai: cai * ngay, dung: dung * ngay };
+        let gio = [m(10, 0), m(95, 0), m(96, 0), m(97, 0), m(98, 0), m(99, 0), m(99, 0), m(99, 99), m(1, 20), m(1, 99), m(99, 98), m(0, 50)];
+        let moc: HashMap<_, _> = d.iter().map(|a| a.1.clone()).zip(gio).collect();
+        let ten = |n: u64| goi_y(&d, &ds(&["GHIM", "Ghim"]), &moc, n).into_iter().map(|a| a.0).collect::<Vec<_>>();
+        assert_eq!(ten(nay), ["Mới 4", "Mới 3", "Mới 2", "Vừa dùng", "Mới mà đã mở", "Dùng nữa"]);
+        assert_eq!(ten(nay + 30 * ngay), ["Vừa dùng", "Mới mà đã mở", "Dùng nữa", "Dùng xưa"], "lau khong mo thi thoi la app moi");
+        assert!(goi_y(&d, &[], &HashMap::new(), nay).is_empty());
+    }
+
+    /// In ra gợi ý thật trên máy: cargo test goi_y_that -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn goi_y_that() {
+        let ds = std::thread::spawn(ung_dung::moi_app).join().unwrap();
+        let t = Instant::now();
+        let moc = ung_dung::doc_moc(&ds);
+        println!("{} app trong {:?}, co luc cai {}, co lan dung {}", moc.len(), t.elapsed(), moc.values().filter(|m| m.cai > 0).count(), moc.values().filter(|m| m.dung > 0).count());
+        let nay = unsafe { GetSystemTimeAsFileTime() };
+        let nay = (nay.dwHighDateTime as u64) << 32 | nay.dwLowDateTime as u64;
+        for a in goi_y(&ds, &[], &moc, nay) {
+            println!("{} {:?}", a.0, moc[&a.1]);
+        }
+        let mut moi: Vec<_> = ds.iter().filter(|a| moc[&a.1].cai + 7 * 24 * 3600 * 10_000_000 > nay).map(|a| (&a.0, moc[&a.1].dung > 0)).collect();
+        moi.sort();
+        println!("cai trong 7 ngay: {moi:?}");
     }
 
     #[test]
@@ -697,7 +761,7 @@ mod tests {
         let app = ds(&["Google Chrome", "Zalo", "Cài đặt Android", "Chạy chương trình bất kỳ trong hộp", "Paint", "HM Ai Office (bản zip cũ)", "Claude"]);
         for (i, (tim, go, re)) in [("", false, Some(Nut::OTim)), ("hợp đồng", true, Some(Nut::Chua(1)))].into_iter().enumerate() {
             let tep = tep_mau(if go { 9 } else { 0 }, tim);
-            let s = Start { ds: app[..if go { 2 } else { 7 }].to_vec(), ghim: if go { 0 } else { 3 }, tim: tim.into(), go, tep, ..Start::moi(HWND::default()) };
+            let s = Start { ds: app[..if go { 2 } else { 7 }].to_vec(), ghim: if go { 0 } else { 3 }, goi_y: if go { 0 } else { 2 }, tim: tim.into(), go, tep, ..Start::moi(HWND::default()) };
             let nho = crate::anh_chup::Tam::moi(RONG as i32, CAO as i32).unwrap();
             let r = RECT { left: 0, top: 0, right: RONG as i32, bottom: CAO as i32 };
             let mut k = Khung::moi(&v, CaiDat { nen: "toi".into(), nhan: "#0078D4".into(), ..Default::default() }.bang(), re, None);

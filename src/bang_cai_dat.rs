@@ -90,7 +90,7 @@ fn mau_nhan(i: usize) -> Option<Mau> {
 
 type K<'a> = Khung<'a, Chon>;
 
-const PHAN: [(Phan, &str); 15] = [
+const PHAN: [(Phan, &str); 16] = [
     (Phan::ThoiTiet, "Thời tiết"),
     (Phan::Nhac, "Nhạc đang phát"),
     (Phan::Start, "Nút Start"),
@@ -106,6 +106,7 @@ const PHAN: [(Phan, &str); 15] = [
     (Phan::AmLich, "Âm lịch"),
     (Phan::Gio, "Giờ và ngày"),
     (Phan::ThongBao, "Thông báo"),
+    (Phan::Desktop, "Về màn hình desktop"),
 ];
 
 pub fn ve(k: &mut K, c: &CaiDat, trang: usize, loi: Option<&str>) {
@@ -366,7 +367,7 @@ mod tests {
     fn moi_lua_chon_deu_ap_dung_duoc_va_nam_trong_trang() {
         let v = Ve::mo().unwrap();
         let mut c = CaiDat::default();
-        for (trang, so) in [2 + 6 + 2 + 48, 19 + 4 + 3, 2 + 3 + 3 + 2, 11].into_iter().enumerate() {
+        for (trang, so) in [2 + 6 + 2 + 48, 20 + 4 + 3, 2 + 3 + 3 + 2, 11].into_iter().enumerate() {
             if trang == 2 {
                 c.bo_cuc = BoCuc::MotThanh;
             }
@@ -384,7 +385,7 @@ mod tests {
                 assert_eq!(toml::from_str::<CaiDat>(&toml::to_string(&c).unwrap()).unwrap(), c);
             }
         }
-        assert_eq!((c.an.len(), c.vong_ai), (20 - 3, Phan::Antigravity), "phan nao cung tat duoc, AI duoc chon cho vong tron thi hien lai");
+        assert_eq!((c.an.len(), c.vong_ai), (21 - 3, Phan::Antigravity), "phan nao cung tat duoc, AI duoc chon cho vong tron thi hien lai");
         c.bo_cuc = BoCuc::BaCum;
         let mut k = Khung::moi(&v, c.bang(), None, None);
         ve(&mut k, &c, 2, None);

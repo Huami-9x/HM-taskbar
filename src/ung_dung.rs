@@ -2,11 +2,13 @@
 //! theo PixelPerch (MIT, Copyright Rover1218), rút gọn.
 
 use std::collections::HashMap;
+use std::os::windows::fs::MetadataExt;
+use std::path::Path;
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, POINT, PROPERTYKEY, RECT, WPARAM};
+use windows::Win32::Foundation::{CloseHandle, ERROR_MORE_DATA, HWND, LPARAM, POINT, PROPERTYKEY, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
 use windows::Win32::System::Com::*;
@@ -509,6 +511,86 @@ pub fn moi_app() -> Vec<(String, String)> {
     ds
 }
 
+/// Lúc cài và lần dùng cuối của một app, theo giờ FILETIME; 0 là không biết.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Moc {
+    pub cai: u64,
+    pub dung: u64,
+}
+
+/// Nơi Windows ghi app nào được dùng lúc nào, cũng là chỗ Start của Windows dựa vào.
+const DA_DUNG: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\UserAssist\{CEBFF5CD-ACE2-4F4F-9178-9926F41749EA}\Count");
+
+/// Windows ghi tên app ở đó theo kiểu dời 13 chữ cái.
+fn doi_13(t: &str) -> String {
+    let doi = |c: char, a: u8| ((c as u8 - a + 13) % 26 + a) as char;
+    t.chars().map(|c| if c.is_ascii_lowercase() { doi(c, b'a') } else if c.is_ascii_uppercase() { doi(c, b'A') } else { c }).collect()
+}
+
+/// Lần dùng cuối của từng app, theo mã app viết thường.
+fn lan_dung() -> HashMap<String, u64> {
+    let mut ra = HashMap::new();
+    let mut k = HKEY::default();
+    unsafe {
+        if RegOpenKeyExW(HKEY_CURRENT_USER, DA_DUNG, None, KEY_READ, &mut k).is_err() {
+            return ra;
+        }
+        for i in 0.. {
+            let (mut ten, mut b) = ([0u16; 1024], [0u8; 256]);
+            let (mut n, mut nb) = (ten.len() as u32, b.len() as u32);
+            let kq = RegEnumValueW(k, i, Some(PWSTR(ten.as_mut_ptr())), &mut n, None, None, Some(b.as_mut_ptr()), Some(&mut nb));
+            if kq == ERROR_MORE_DATA {
+                continue;
+            }
+            if kq.is_err() {
+                break;
+            }
+            // Mỗi mục 72 byte, giờ dùng cuối nằm ở byte 60.
+            let luc = if nb >= 68 { u64::from_le_bytes(b[60..68].try_into().unwrap()) } else { 0 };
+            if luc > 0 {
+                ra.insert(doi_13(&String::from_utf16_lossy(&ten[..n as usize])).to_lowercase(), luc);
+            }
+        }
+        let _ = RegCloseKey(k);
+    }
+    ra
+}
+
+/// Lúc tạo từng lối tắt trong Start, theo tên không dấu.
+fn loi_tat(d: &Path, ra: &mut HashMap<String, u64>) {
+    for f in std::fs::read_dir(d).into_iter().flatten().flatten() {
+        let (p, Ok(m)) = (f.path(), f.metadata()) else { continue };
+        if m.is_dir() {
+            loi_tat(&p, ra);
+        } else if p.extension().is_some_and(|d| d.eq_ignore_ascii_case("lnk")) {
+            let ten = p.file_stem().unwrap_or_default().to_string_lossy();
+            ra.insert(crate::menu_start::khong_dau(&ten), m.creation_time());
+        }
+    }
+}
+
+/// Lúc cài và lần dùng cuối của mọi app trong `ds`, theo mục của app.
+pub fn doc_moc(ds: &[(String, String)]) -> HashMap<String, Moc> {
+    let (dung, mut tat) = (lan_dung(), HashMap::new());
+    for bien in ["ProgramData", "APPDATA"] {
+        if let Some(d) = std::env::var_os(bien) {
+            loi_tat(&Path::new(&d).join(r"Microsoft\Windows\Start Menu\Programs"), &mut tat);
+        }
+    }
+    let goi = std::env::var_os("LOCALAPPDATA").map(|d| Path::new(&d).join("Packages")).unwrap_or_default();
+    let cai = |ten: &str, ma: &str| match ma.split_once('!') {
+        // App của Store: thư mục dữ liệu có từ lúc cài, cập nhật thì vẫn giữ.
+        Some((ho, _)) => std::fs::metadata(goi.join(ho)).map_or(0, |m| m.creation_time()),
+        None => tat.get(&crate::menu_start::khong_dau(ten)).copied().unwrap_or(0),
+    };
+    ds.iter()
+        .map(|(ten, muc)| {
+            let ma = muc.strip_prefix(APPS).unwrap_or(muc);
+            (muc.clone(), Moc { cai: cai(ten, ma), dung: dung.get(&ma.to_lowercase()).copied().unwrap_or(0) })
+        })
+        .collect()
+}
+
 pub enum Viec {
     DocGhim,
     /// Khoá, nguồn của Windows, cửa sổ có thể hỏi icon, file chạy, cạnh theo điểm ảnh.
@@ -567,12 +649,12 @@ pub fn mo_app(muc: String) {
     });
 }
 
-/// Mở thẳng mục đó, không ghép thành dòng lệnh. Lỗi khi mở thì Windows tự báo.
+/// Mở thẳng mục đó, không ghép thành dòng lệnh. Nhờ Windows ghi lại lần dùng, để `doc_moc` thấy được. Lỗi khi mở thì Windows tự báo.
 fn mo(muc: &str) -> bool {
     unsafe {
         let Ok(m) = SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(muc), None) else { return false };
         let Ok(pidl) = SHGetIDListFromObject(&m) else { return false };
-        let mut t = SHELLEXECUTEINFOW { cbSize: size_of::<SHELLEXECUTEINFOW>() as u32, fMask: SEE_MASK_INVOKEIDLIST | SEE_MASK_NOASYNC, lpIDList: pidl.cast(), nShow: SW_SHOWNORMAL.0, ..Default::default() };
+        let mut t = SHELLEXECUTEINFOW { cbSize: size_of::<SHELLEXECUTEINFOW>() as u32, fMask: SEE_MASK_INVOKEIDLIST | SEE_MASK_NOASYNC | SEE_MASK_FLAG_LOG_USAGE, lpIDList: pidl.cast(), nShow: SW_SHOWNORMAL.0, ..Default::default() };
         let _ = ShellExecuteExW(&mut t);
         CoTaskMemFree(Some(pidl as *const _));
         true

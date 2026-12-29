@@ -1,8 +1,9 @@
-//! Kho: những thứ vừa chép (chỉ giữ trong RAM, tắt app là hết) và ảnh, video đã chụp bằng app.
+//! Kho: những thứ vừa chép (chỉ giữ trong RAM, tắt app là hết, trừ mục người dùng ghim) và ảnh, video đã chụp bằng app.
 //! Không đụng tới Win+V của Windows. App giữ mật khẩu đánh dấu "đừng ghi lại" thì ở đây cũng bỏ qua.
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -36,7 +37,7 @@ const CAO: f32 = 576.0;
 const DAU: f32 = 64.0;
 const HANG: f32 = 64.0;
 const THAY: usize = 7;
-/// Giữ bấy nhiêu mục, trong đó ảnh nhiều nhất bấy nhiêu.
+/// Giữ bấy nhiêu mục chưa ghim, trong đó ảnh nhiều nhất bấy nhiêu.
 const TOI_DA: usize = 30;
 const ANH_TOI_DA: usize = 10;
 /// Chữ dài hơn (đơn vị UTF-16) hay ảnh nhiều điểm hơn thì không giữ, kẻo tốn RAM.
@@ -54,6 +55,8 @@ struct Muc {
     chua: Chua,
     hinh: Option<Arc<Anh>>,
     luc: i64,
+    /// Mục ghim đứng trên cùng, không bị đẩy ra hay xoá hết, và được ghi ra ổ đĩa.
+    ghim: AtomicBool,
 }
 
 #[derive(Clone)]
@@ -64,17 +67,21 @@ struct Tep {
     hinh: Option<Arc<Anh>>,
 }
 
-/// Mới nhất đứng đầu.
+/// Mục ghim đứng trước theo thứ tự ghim, rồi tới mục mới nhất.
 static CLIP: Mutex<Vec<Arc<Muc>>> = Mutex::new(Vec::new());
 static TEP: Mutex<Vec<Tep>> = Mutex::new(Vec::new());
 
-pub enum Viec {
+enum Viec {
     /// Clipboard vừa đổi.
     Doc,
     /// Xem lại thư mục ảnh.
     XemTep,
     Chep(u64),
     Luu(u64),
+    /// Đọc lại các mục đã ghim từ ổ đĩa.
+    DocGhim,
+    /// Mục vừa được ghim, bỏ ghim hay xoá: ghi hoặc xoá file của nó.
+    Ghim(Arc<Muc>),
     ChepTep(PathBuf),
     Bo(PathBuf),
 }
@@ -86,6 +93,8 @@ pub enum Nut {
     Hang(usize),
     Chep(usize),
     Luu(usize),
+    /// Ghim hay bỏ ghim.
+    Ghim(usize),
     Xoa(usize),
     /// Xoá hết những thứ đã chép, hay mở thư mục ảnh.
     Chung,
@@ -124,6 +133,8 @@ struct Hien {
     phu: String,
     chep: bool,
     luu: bool,
+    /// Đang ghim hay không; ảnh đã chụp thì không ghim được.
+    ghim: Option<bool>,
 }
 
 fn bay_gio() -> i64 {
@@ -136,22 +147,81 @@ fn dau_vet(b: &[u8]) -> u64 {
     h.finish()
 }
 
-/// Thêm một mục vào đầu; có sẵn thì kéo lên đầu. Trả về false khi phải làm mục mới.
+/// Đưa mục ghim lên trước, ngoài ra giữ nguyên thứ tự.
+fn xep_ghim(ds: &mut [Arc<Muc>]) {
+    ds.sort_by_key(|m| !m.ghim.load(Relaxed));
+}
+
+/// Có sẵn thì kéo lên đầu, mục ghim thì đứng yên. Trả về false khi phải làm mục mới.
 fn len_dau(ds: &mut Vec<Arc<Muc>>, dau: u64) -> bool {
     let Some(i) = ds.iter().position(|m| m.dau == dau) else { return false };
-    let m = ds.remove(i);
-    ds.insert(0, m);
+    if !ds[i].ghim.load(Relaxed) {
+        let m = ds.remove(i);
+        ds.insert(0, m);
+        xep_ghim(ds);
+    }
     true
 }
 
 fn them(ds: &mut Vec<Arc<Muc>>, m: Muc) {
     ds.insert(0, Arc::new(m));
-    let mut anh = 0;
+    let (mut so, mut anh) = (0, 0);
     ds.retain(|m| {
-        anh += matches!(m.chua, Chua::Anh(..)) as usize;
-        anh <= ANH_TOI_DA || matches!(m.chua, Chua::Chu(_))
+        if m.ghim.load(Relaxed) {
+            return true;
+        }
+        let la_anh = matches!(m.chua, Chua::Anh(..));
+        anh += la_anh as usize;
+        let giu = so < TOI_DA && (!la_anh || anh <= ANH_TOI_DA);
+        so += giu as usize;
+        giu
     });
-    ds.truncate(TOI_DA);
+    xep_ghim(ds);
+}
+
+fn thu_muc_ghim() -> PathBuf {
+    std::env::current_exe().unwrap_or_default().with_file_name("ghim-clipboard")
+}
+
+/// Mục đang ghim thì ghi ra file, không còn ghim thì xoá file. Ghi ra file tạm rồi đổi tên, để mất điện giữa chừng không để lại file dở.
+fn luu_ghim(d: &Path, m: &Muc) -> std::io::Result<()> {
+    let (duoi, b) = match &m.chua {
+        Chua::Chu(t) => ("txt", t.as_bytes()),
+        Chua::Anh(b, ..) => ("png", &b[..]),
+    };
+    let f = d.join(format!("{:016x}.{duoi}", m.dau));
+    if !m.ghim.load(Relaxed) {
+        return std::fs::remove_file(f).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) });
+    }
+    if f.exists() {
+        return Ok(());
+    }
+    std::fs::create_dir_all(d)?;
+    let tam = f.with_extension("tam");
+    std::fs::write(&tam, b)?;
+    std::fs::rename(tam, f)
+}
+
+/// Các mục đã ghim, theo thứ tự ghim. File hỏng thì bỏ qua.
+fn doc_ghim(d: &Path) -> Vec<Muc> {
+    let mut ds: Vec<(SystemTime, PathBuf)> = std::fs::read_dir(d).into_iter().flatten().flatten().filter_map(|f| Some((f.metadata().ok()?.modified().ok()?, f.path()))).collect();
+    ds.sort();
+    let mot = |(luc, p): (SystemTime, PathBuf)| {
+        // Lấy lại dấu vết từ tên file, để lúc bỏ ghim xoá đúng file đó.
+        let dau = u64::from_str_radix(p.file_stem()?.to_str()?, 16).ok()?;
+        let (chua, hinh) = match p.extension()?.to_str()? {
+            "txt" => (Chua::Chu(std::fs::read_to_string(&p).ok()?), None),
+            "png" => {
+                let b = std::fs::read(&p).ok()?;
+                let (rong, cao, _) = hinh::doc_byte(&b).ok()?;
+                let hinh = hinh::tu_byte(&b, 112, 16.0).ok();
+                (Chua::Anh(b, rong as i32, cao as i32), hinh)
+            }
+            _ => return None,
+        };
+        Some(Muc { dau, chua, hinh, luc: luc.duration_since(UNIX_EPOCH).ok()?.as_secs() as i64, ghim: true.into() })
+    };
+    ds.into_iter().filter_map(mot).collect()
 }
 
 /// Đang mở clipboard, bỏ đi là đóng.
@@ -239,7 +309,7 @@ fn doc() {
             let mut ds = CLIP.lock().unwrap();
             let dau = dau(t.as_bytes());
             if !len_dau(&mut ds, dau) {
-                them(&mut ds, Muc { dau, chua: Chua::Chu(t), hinh: None, luc });
+                them(&mut ds, Muc { dau, chua: Chua::Chu(t), hinh: None, luc, ghim: false.into() });
             }
         }
         Some(DocDuoc::Anh(mut t)) => {
@@ -250,7 +320,7 @@ fn doc() {
             }
             if let Ok(png) = anh_chup::thanh_png(t.diem(), rong as u32, cao as u32) {
                 let hinh = hinh::tu_byte(&png, 112, 16.0).ok();
-                them(&mut CLIP.lock().unwrap(), Muc { dau, chua: Chua::Anh(png, rong, cao), hinh, luc });
+                them(&mut CLIP.lock().unwrap(), Muc { dau, chua: Chua::Anh(png, rong, cao), hinh, luc, ghim: false.into() });
             }
         }
         None => {}
@@ -353,6 +423,24 @@ fn chay(h: isize, thanh: isize) -> Sender<Viec> {
                         Err(e) => bao_vien("Không lưu được", e.trim(), ""),
                     }
                 }
+                Viec::DocGhim => {
+                    let ghim = doc_ghim(&thu_muc_ghim());
+                    let mut ds = CLIP.lock().unwrap();
+                    for m in ghim {
+                        match ds.iter().find(|c| c.dau == m.dau) {
+                            Some(c) => c.ghim.store(true, Relaxed),
+                            None => ds.push(Arc::new(m)),
+                        }
+                    }
+                    xep_ghim(&mut ds);
+                }
+                Viec::Ghim(m) => {
+                    if let Err(e) = luu_ghim(&thu_muc_ghim(), &m) {
+                        let ten = if m.ghim.swap(false, Relaxed) { "Không ghim được" } else { "Không bỏ ghim được" };
+                        xep_ghim(&mut CLIP.lock().unwrap());
+                        bao_vien(ten, &e.to_string(), "");
+                    }
+                }
                 Viec::ChepTep(p) => match std::fs::read(&p).map_err(|e| e.to_string()).and_then(|b| chep_png(h, &b)) {
                     Ok(()) => bao_vien("Đã chép ảnh", "Dán bằng Ctrl+V", ""),
                     Err(e) => bao_vien("Không chép được", e.trim(), ""),
@@ -376,12 +464,14 @@ impl Kho {
         Kho { h, viec: chay(h.0 as isize, thanh.0 as isize), trang: 0, dau: 0, thay: Vec::new(), nut: Vec::new(), re: None, phim: None, mo: false, dong_luc: Instant::now(), nghe: false }
     }
 
-    /// Bật hay thôi ghi lại những thứ đã chép. Thôi thì quên hết.
+    /// Bật hay thôi ghi lại những thứ đã chép. Thôi thì quên hết, riêng mục ghim vẫn còn trên ổ đĩa để lần sau bật lại.
     pub fn dat_nghe(&mut self, co: bool) {
         if co != self.nghe {
             self.nghe = co;
             let _ = unsafe { if co { AddClipboardFormatListener(self.h) } else { RemoveClipboardFormatListener(self.h) } };
-            if !co {
+            if co {
+                let _ = self.viec.send(Viec::DocGhim);
+            } else {
                 CLIP.lock().unwrap().clear();
             }
         }
@@ -396,13 +486,13 @@ fn cac_hang(trang: usize, dau: usize) -> Vec<Hien> {
     let nay = unsafe { GetSystemTimeAsFileTime() };
     if trang == 0 {
         let mot = |m: &Arc<Muc>| {
-            let luc = gio_ngay(m.luc, nay);
+            let (luc, ghim) = (gio_ngay(m.luc, nay), Some(m.ghim.load(Relaxed)));
             match &m.chua {
                 Chua::Chu(t) => {
                     let gon = t.chars().take(400).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ");
-                    Hien { la: La::Clip(m.dau), hinh: None, bieu: if gon.starts_with("http://") || gon.starts_with("https://") { '\u{E71B}' } else { '\u{E8D2}' }, chinh: gon, phu: format!("{} ký tự, {luc}", t.chars().count()), chep: false, luu: false }
+                    Hien { la: La::Clip(m.dau), hinh: None, bieu: if gon.starts_with("http://") || gon.starts_with("https://") { '\u{E71B}' } else { '\u{E8D2}' }, chinh: gon, phu: format!("{} ký tự, {luc}", t.chars().count()), chep: false, luu: false, ghim }
                 }
-                Chua::Anh(_, r, c) => Hien { la: La::Clip(m.dau), hinh: m.hinh.clone(), bieu: '\u{E8B9}', chinh: format!("Ảnh {r} × {c}"), phu: luc, chep: false, luu: true },
+                Chua::Anh(_, r, c) => Hien { la: La::Clip(m.dau), hinh: m.hinh.clone(), bieu: '\u{E8B9}', chinh: format!("Ảnh {r} × {c}"), phu: luc, chep: false, luu: true, ghim },
             }
         };
         return CLIP.lock().unwrap().iter().skip(dau).take(THAY).map(mot).collect();
@@ -410,7 +500,7 @@ fn cac_hang(trang: usize, dau: usize) -> Vec<Hien> {
     let mot = |t: &Tep| {
         let video = la_video(&t.duong);
         let nang = if t.nang >= 1 << 20 { format!("{:.1} MB", t.nang as f32 / 1048576.0).replace('.', ",") } else { format!("{} KB", t.nang.div_ceil(1024)) };
-        Hien { la: La::Tep(t.duong.clone()), hinh: t.hinh.clone(), bieu: if video { '\u{E714}' } else { '\u{E8B9}' }, chinh: t.duong.file_stem().unwrap_or_default().to_string_lossy().into(), phu: format!("{}, {nang}", gio_ngay(t.luc, nay)), chep: !video, luu: false }
+        Hien { la: La::Tep(t.duong.clone()), hinh: t.hinh.clone(), bieu: if video { '\u{E714}' } else { '\u{E8B9}' }, chinh: t.duong.file_stem().unwrap_or_default().to_string_lossy().into(), phu: format!("{}, {nang}", gio_ngay(t.luc, nay)), chep: !video, luu: false, ghim: None }
     };
     TEP.lock().unwrap().iter().skip(dau).take(THAY).map(mot).collect()
 }
@@ -451,13 +541,17 @@ fn ve(k: &mut Khung<Nut>, b: BoCuc, trang: usize, dau: usize, tong: usize, hang:
         if h.luu {
             nho.push(nut(k, Nut::Luu(n), '\u{E74E}'));
         }
+        if let Some(co) = h.ghim {
+            nho.push(nut(k, Nut::Ghim(n), if co { '\u{E841}' } else { '\u{E718}' }));
+        }
         k.bam(Nut::Hang(n), o(8.0, y + 2.0, RONG - 16.0, HANG - 4.0), bo);
         for (r, n, hinh) in nho {
             let re = k.re == Some(n);
             if re {
                 k.v.dac(r, bo, m.nen2.pha(m.chu, 0.12));
             }
-            k.v.hinh(hinh, r, 16.0, if re { m.chu } else { m.phu });
+            let dang_ghim = h.ghim == Some(true) && matches!(n, Nut::Ghim(_));
+            k.v.hinh(hinh, r, 16.0, if dang_ghim { m.nhan } else if re { m.chu } else { m.phu });
             k.vien_phim(n, r, bo);
         }
         let anh = o(16.0, y + 8.0, 48.0, 48.0);
@@ -476,7 +570,7 @@ fn ve(k: &mut Khung<Nut>, b: BoCuc, trang: usize, dau: usize, tong: usize, hang:
         let (cao, dai) = (THAY as f32 * HANG, (THAY as f32 / tong as f32 * THAY as f32 * HANG).max(28.0));
         k.v.dac(o(RONG - 7.0, DAU + (cao - dai) * dau as f32 / (tong - THAY) as f32, 3.0, dai), 1.5, m.phu);
     }
-    let (chu, loi) = if trang == 0 { ("Xoá hết", "Không lưu ra ổ đĩa, tắt app là mất") } else { ("Mở thư mục", "Ảnh xoá sẽ vào Thùng rác") };
+    let (chu, loi) = if trang == 0 { ("Xoá hết", "Tắt app là mất, trừ mục đã ghim") } else { ("Mở thư mục", "Ảnh xoá sẽ vào Thùng rác") };
     let r = o(RONG - 14.0 - 120.0, CAO - 56.0, 120.0, 44.0);
     k.nut_chu(Nut::Chung, r, bo, chu, false);
     k.v.chu(loi, o(20.0, r.top, 270.0, 44.0), 12.0, Net::Thuong, Can::Trai, m.phu);
@@ -542,7 +636,7 @@ impl App {
             return;
         }
         let i = match k.phim {
-            Some(Nut::Hang(i) | Nut::Chep(i) | Nut::Luu(i) | Nut::Xoa(i)) => i.saturating_add_signed(buoc).min(tong - 1),
+            Some(Nut::Hang(i) | Nut::Chep(i) | Nut::Luu(i) | Nut::Ghim(i) | Nut::Xoa(i)) => i.saturating_add_signed(buoc).min(tong - 1),
             _ => k.dau,
         };
         k.dau = k.dau.clamp((i + 1).saturating_sub(THAY), i);
@@ -570,9 +664,24 @@ impl App {
             }
             Nut::Luu(i) => dau(i).map(Viec::Luu),
             Nut::Chep(i) => tep(i).map(Viec::ChepTep),
+            Nut::Ghim(i) => {
+                let mut ds = CLIP.lock().unwrap();
+                let m = ds.iter().find(|m| Some(m.dau) == dau(i)).cloned();
+                if let Some(m) = &m {
+                    m.ghim.fetch_xor(true, Relaxed);
+                    xep_ghim(&mut ds);
+                    // Mục vừa đổi chỗ: đang đi bằng phím thì đi theo nó, kẻo bấm lần nữa lại trúng mục khác.
+                    if let (Some(_), Some(i)) = (k.phim, ds.iter().position(|x| x.dau == m.dau)) {
+                        k.phim = Some(Nut::Ghim(i));
+                        k.dau = k.dau.clamp((i + 1).saturating_sub(THAY), i);
+                    }
+                }
+                m.map(Viec::Ghim)
+            }
             Nut::Xoa(i) if clip => {
-                CLIP.lock().unwrap().retain(|m| Some(m.dau) != dau(i));
-                None
+                let mut ds = CLIP.lock().unwrap();
+                let m = ds.iter().position(|m| Some(m.dau) == dau(i)).map(|i| ds.remove(i));
+                m.filter(|m| m.ghim.swap(false, Relaxed)).map(Viec::Ghim)
             }
             Nut::Xoa(i) => {
                 // Bỏ khỏi bảng ngay, file thì luồng kia bỏ vào Thùng rác.
@@ -580,7 +689,7 @@ impl App {
                 tep(i).map(Viec::Bo)
             }
             Nut::Chung if clip => {
-                CLIP.lock().unwrap().clear();
+                CLIP.lock().unwrap().retain(|m| m.ghim.load(Relaxed));
                 None
             }
             Nut::Chung => {
@@ -680,7 +789,7 @@ mod tests {
     use crate::ve::Ve;
 
     fn muc(so: u64, anh: bool) -> Muc {
-        Muc { dau: so, chua: if anh { Chua::Anh(vec![], 1, 1) } else { Chua::Chu(so.to_string()) }, hinh: None, luc: 0 }
+        Muc { dau: so, chua: if anh { Chua::Anh(vec![], 1, 1) } else { Chua::Chu(so.to_string()) }, hinh: None, luc: 0, ghim: false.into() }
     }
 
     #[test]
@@ -692,6 +801,39 @@ mod tests {
         assert_eq!(ds[0].dau, 49);
         assert!(len_dau(&mut ds, 45) && !len_dau(&mut ds, 999));
         assert_eq!((ds[0].dau, ds[1].dau, ds.len()), (45, 49, TOI_DA), "chep lai thi len dau, khong lap");
+    }
+
+    #[test]
+    fn muc_ghim_dung_yen_va_con_lai_sau_khi_tat_app() {
+        let mut ds = Vec::new();
+        (0..3).for_each(|i| them(&mut ds, muc(i, i == 0)));
+        ds.iter().filter(|m| m.dau < 2).for_each(|m| m.ghim.store(true, Relaxed));
+        (10..90).for_each(|i| them(&mut ds, muc(i, i % 2 == 0)));
+        assert_eq!((ds[0].dau, ds[1].dau, ds[2].dau, ds.len()), (1, 0, 89, TOI_DA + 2), "muc ghim khong bi day ra, khong tinh vao gioi han");
+        assert!(len_dau(&mut ds, 0) && len_dau(&mut ds, 80));
+        assert_eq!((ds[0].dau, ds[1].dau, ds[2].dau), (1, 0, 80), "chep lai muc ghim thi no dung yen");
+
+        let d = std::env::temp_dir().join(format!("thanh-rieng-ghim-{}", std::process::id()));
+        let png = anh_chup::thanh_png(&[9, 8, 7, 255].repeat(6), 3, 2).unwrap();
+        let ghim = |dau, chua| Muc { dau, chua, hinh: None, luc: 0, ghim: true.into() };
+        let (chu, anh) = (ghim(u64::MAX, Chua::Chu("a\r\nổi 😀".into())), ghim(5, Chua::Anh(png.clone(), 3, 2)));
+        luu_ghim(&d, &chu).unwrap();
+        std::thread::sleep(Duration::from_millis(30));
+        luu_ghim(&d, &anh).unwrap();
+        std::fs::write(d.join("00000000000000aa.png"), "hong").unwrap();
+        std::fs::write(d.join("la.txt"), "file la").unwrap();
+        let lai = doc_ghim(&d);
+        assert_eq!(lai.iter().map(|m| m.dau).collect::<Vec<_>>(), [u64::MAX, 5], "dung thu tu ghim, bo qua file hong");
+        assert!(matches!(&lai[0].chua, Chua::Chu(t) if t == "a\r\nổi 😀") && matches!(&lai[1].chua, Chua::Anh(b, 3, 2) if *b == png));
+        assert!(lai[1].hinh.is_some());
+        for m in &lai {
+            m.ghim.store(false, Relaxed);
+            luu_ghim(&d, m).unwrap();
+            luu_ghim(&d, m).unwrap();
+        }
+        let con = doc_ghim(&d).len();
+        std::fs::remove_dir_all(&d).unwrap();
+        assert_eq!(con, 0, "bo ghim thi xoa file");
     }
 
     #[test]
@@ -711,16 +853,32 @@ mod tests {
     #[test]
     fn nut_du_lon_va_dung_cho() {
         let v = Ve::mo().unwrap();
-        let hang: Vec<Hien> = (0..THAY).map(|i| Hien { la: La::Clip(0), hinh: None, bieu: 'a', chinh: "chữ ".repeat(99), phu: "phụ ".repeat(99), chep: i % 2 == 0, luu: i % 2 == 1 }).collect();
+        let hang: Vec<Hien> = (0..THAY).map(|i| Hien { la: La::Clip(0), hinh: None, bieu: 'a', chinh: "chữ ".repeat(99), phu: "phụ ".repeat(99), chep: i % 3 == 0, luu: i % 3 == 1, ghim: (i % 3 != 0).then_some(i % 2 == 0) }).collect();
         for b in [BoCuc::MotThanh, BoCuc::BaCum] {
             let mut k = Khung::moi(&v, CaiDat::default().bang(), None, None);
             ve(&mut k, b, 0, 5, 40, &hang);
-            assert_eq!(k.nut.len(), 2 + THAY * 3 + 1);
+            assert_eq!(k.nut.len(), 2 + hang.iter().map(|h| 2 + h.chep as usize + h.luu as usize + h.ghim.is_some() as usize).sum::<usize>() + 1);
             for (r, n) in &k.nut {
                 assert!(r.right - r.left >= 44.0 && r.bottom - r.top >= 44.0 && r.left >= 0.0 && r.right <= RONG && r.bottom <= CAO, "{n:?}");
                 assert_eq!(tim(&k.nut, r.left + 1.0, r.top + 20.0), Some(*n), "bam vao nut nao thi trung nut do");
             }
         }
+    }
+
+    /// Vẽ ra điểm ảnh BGRA để soi bằng mắt: `ANH=đường-dẫn cargo test kho::tests::ve_ra_anh -- --ignored`.
+    #[test]
+    #[ignore = "ghi file ảnh, chỉ chạy khi cần xem"]
+    fn ve_ra_anh() {
+        let (v, mut a) = (Ve::mo().unwrap(), Tam::moi(900, 600).unwrap());
+        let hien = |chinh: &str, luu, ghim| Hien { la: La::Clip(0), hinh: None, bieu: if luu { '\u{E8B9}' } else { '\u{E8D2}' }, chinh: chinh.into(), phu: "120 ký tự, 21:20".into(), chep: false, luu, ghim: Some(ghim) };
+        let hang = [hien("Số tài khoản và địa chỉ giao hàng hay phải gửi cho khách", false, true), hien("Ảnh 2560 × 1440", true, true), hien("Một đoạn chữ rất dài vừa chép từ trình duyệt để thử", false, false), hien("Ảnh 800 × 600", true, false)];
+        for (i, nen) in ["toi", "sang"].into_iter().enumerate() {
+            let (nho, r) = (Tam::moi(RONG as i32, CAO as i32).unwrap(), RECT { left: 0, top: 0, right: RONG as i32, bottom: CAO as i32 });
+            let mut k = Khung::moi(&v, CaiDat { nen: nen.into(), nhan: "#0078D4".into(), ..Default::default() }.bang(), (i == 1).then_some(Nut::Ghim(2)), None);
+            v.len_anh(nho.dc, r, |_| ve(&mut k, BoCuc::MotThanh, 0, 0, 4, &hang)).unwrap();
+            a.chep(5 + i as i32 * 450, 10, nho.dc, &r).unwrap();
+        }
+        std::fs::write(std::env::var("ANH").unwrap(), a.diem()).unwrap();
     }
 
     /// Chép thật rồi đọc lại, xong trả clipboard về chữ cũ: cargo test chep_that -- --ignored

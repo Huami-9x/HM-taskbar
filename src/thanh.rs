@@ -9,7 +9,7 @@ use crate::gio_ngay;
 use crate::han_muc::Ai;
 use crate::he_thong::{HeThong, Noi};
 use crate::hinh::Anh;
-use crate::mau::{Mau, chu_tren};
+use crate::mau::{Bang, Mau, chu_tren};
 use crate::may::{Gpu, So, toc_do};
 use crate::thoi_tiet::{ThoiTiet, Troi};
 use crate::ve::{Can, Khung, Net, O, Ve, o};
@@ -37,6 +37,8 @@ pub enum Nut {
     Loa,
     Gio,
     ThongBao,
+    /// Ngôi nhà: về màn hình desktop, bấm lần nữa thì các cửa sổ hiện lại.
+    Desktop,
     /// Cụm CPU và RAM, bấm vào ra bảng thông số.
     Cpu,
     Gpu,
@@ -127,6 +129,12 @@ pub fn ve(k: &mut K, b: BoCuc, rong: f32, d: &DuLieu) -> [(f32, f32); 3] {
         BoCuc::BaCum => (7.0, 22.0, rong / 2.0 - 16.0 - 28.0 - 14.0 - 12.0, 14.0),
     };
     let (rt, rong_gio) = (rong_thoi_tiet(k, d), rong_gio(k, d));
+    if d.co(Phan::Desktop) && rong_nut(d, 0) + rong_gio + 17.0 + rong_giua(0, d) / 2.0 > nua {
+        // Màn hình quá hẹp: bớt nút về desktop, vẫn còn phím Win+D.
+        let mut d = d.clone();
+        d.an.push(Phan::Desktop);
+        return ve(k, b, rong, &d);
+    }
     // Màn hình hẹp thì bớt icon khay đã kéo ra; phần bớt vẫn xem được trong khay.
     let khay = (0..=d.icon.len()).rev().find(|n| rong_nut(d, *n) + rong_gio + 17.0 + rong_giua(0, d) / 2.0 <= nua).unwrap_or(0);
     let phai = rong_nut(d, khay) + rong_gio;
@@ -232,13 +240,23 @@ fn khoi(k: &mut K, b: BoCuc, (mut x, y, bo): (f32, f32, f32), trai: bool, them: 
             (BoCuc::BaCum, ..) => {
                 k.bam(nut, o(x - 6.0, y, rong - 2.0, 44.0), bo);
                 let mut p = x;
+                let nhiet = match n {
+                    Khoi::Cpu => d.nhiet.map(|t| mau_nhiet(&k.m, t, MOC_CPU)),
+                    Khoi::Gpu => d.gpu.and_then(|g| g.nhiet).map(|t| mau_nhiet(&k.m, t, MOC_GPU)),
+                    _ => None,
+                };
                 for c in cot(n, d) {
-                    ve_cot(k, &c, p, c.2.filter(|_| n == Khoi::Ai).map_or((k.m.vien, k.m.nhan), |c| hai_mau(k.m.vien, c)));
+                    let mau = match c.2 {
+                        Some(con) if n == Khoi::Ai => hai_mau(k.m.vien, con),
+                        None => (k.m.vien, nhiet.unwrap_or(k.m.nhan)),
+                        _ => (k.m.vien, k.m.nhan),
+                    };
+                    ve_cot(k, &c, p, mau);
                     p += rong_cot(k, &c) + 14.0;
                 }
             }
-            (_, Khoi::Cpu, Some(c), _) => cum(k, nut, bo, x, y, (c as f32 / 100.0, (k.m.vien, k.m.nhan)), ve_chip, ["CPU", "RAM"], [&format!("{c}%"), &format!("{}%", d.ram)], d.nhiet),
-            (_, Khoi::Gpu, _, Some(g)) => cum(k, nut, bo, x, y, (g.dung as f32 / 100.0, (k.m.vien, k.m.nhan)), ve_card, ["GPU", "VRAM"], [&format!("{}%", g.dung), &format!("{}%", g.vram)], g.nhiet),
+            (_, Khoi::Cpu, Some(c), _) => cum(k, nut, bo, x, y, (c as f32 / 100.0, (k.m.vien, k.m.nhan)), ve_chip, ["CPU", "RAM"], [&format!("{c}%"), &format!("{}%", d.ram)], d.nhiet.map(|t| (t, MOC_CPU))),
+            (_, Khoi::Gpu, _, Some(g)) => cum(k, nut, bo, x, y, (g.dung as f32 / 100.0, (k.m.vien, k.m.nhan)), ve_card, ["GPU", "VRAM"], [&format!("{}%", g.dung), &format!("{}%", g.vram)], g.nhiet.map(|t| (t, MOC_GPU))),
             _ => {
                 let [mot, hai] = [0, 1].map(|i| d.ai.get(i).cloned().unwrap_or_default());
                 // Hết sạch vẫn chừa một chấm đỏ cho dễ thấy.
@@ -279,6 +297,15 @@ fn mau_con(con: u32) -> Mau {
     MOC[i].pha(MOC[i + 1], p - i as f32)
 }
 
+/// Từ mấy độ thì vàng, từ mấy độ thì đỏ. CPU Intel và AMD tự giảm tốc ở khoảng 95 tới 100°C, chơi game thường 65 tới 80°C.
+pub const MOC_CPU: [u32; 2] = [80, 90];
+/// Card đồ hoạ thường 60 tới 75°C khi chơi game, NVIDIA đặt mức chạy cao nhất ở gần 87°C.
+pub const MOC_GPU: [u32; 2] = [75, 85];
+
+pub fn mau_nhiet(m: &Bang, do_c: u32, moc: [u32; 2]) -> Mau {
+    m.nhiet[moc.iter().filter(|x| do_c >= **x).count()]
+}
+
 /// Màu nền và màu nét của một mức hạn mức. Nền cũng ngả theo màu đó, để lúc gần hết, nét còn ngắn, vẫn thấy đỏ.
 fn hai_mau(vien: Mau, con: u32) -> (Mau, Mau) {
     (vien.pha(mau_con(con), 0.3), mau_con(con))
@@ -287,7 +314,7 @@ fn hai_mau(vien: Mau, con: u32) -> (Mau, Mau) {
 fn ve_cot(k: &K, c: &Cot, x: f32, (nen, net): (Mau, Mau)) {
     let r = rong_cot(k, c);
     k.v.chu(c.0, o(x, 13.0, r + 4.0, 15.0), 12.0, Net::Thuong, Can::Trai, k.m.phu);
-    k.v.chu(&c.1, o(x, 28.0, r + 4.0, 18.0), 15.0, Net::Dam, Can::Trai, if c.2.is_some() { k.m.chu } else { k.m.nhan });
+    k.v.chu(&c.1, o(x, 28.0, r + 4.0, 18.0), 15.0, Net::Dam, Can::Trai, if c.2.is_some() { k.m.chu } else { net });
     if let Some(v) = c.2 {
         k.v.dac(o(x, 47.0, 46.0, 3.0), 1.5, nen);
         k.v.dac(o(x, 47.0, (46.0 * v.min(100) as f32 / 100.0).max(3.0), 3.0), 1.5, net);
@@ -643,21 +670,26 @@ fn be_rong_gio(k: &K, d: &DuLieu) -> (f32, f32) {
     (am, if d.co(Phan::Gio) { rong_dong_ho(k.v, &d.gio, 16.0).max(k.v.rong(&d.ngay, 12.0, Net::Thuong)) } else { 0.0 })
 }
 
-/// Bề rộng nút giờ (gồm âm lịch) và nút thông báo.
-fn hai_nut_gio(k: &K, d: &DuLieu) -> (f32, f32) {
+/// Bề rộng nút giờ (gồm âm lịch), nút thông báo và nút về desktop.
+fn ba_nut_gio(k: &K, d: &DuLieu) -> (f32, f32, f32) {
     let (am, g) = be_rong_gio(k, d);
     let chu = if am + g == 0.0 { 0.0 } else { am + g + 20.0 + if am > 0.0 && g > 0.0 { 18.0 } else { 0.0 } };
-    (chu, if d.co(Phan::ThongBao) { 44.0 } else { 0.0 })
+    (chu, if d.co(Phan::ThongBao) { 44.0 } else { 0.0 }, if d.co(Phan::Desktop) { 44.0 } else { 0.0 })
 }
 
 fn rong_gio(k: &K, d: &DuLieu) -> f32 {
-    let (chu, chuong) = hai_nut_gio(k, d);
-    chu + chuong
+    let (chu, chuong, nha) = ba_nut_gio(k, d);
+    chu + chuong + nha
 }
 
-/// Âm lịch, giờ, ngày và nút thông báo, xếp từ phải sang.
+/// Âm lịch, giờ, ngày, nút thông báo và nút về desktop, xếp từ phải sang.
 fn gio(k: &mut K, phai: f32, y: f32, bo: f32, d: &DuLieu) -> f32 {
-    let ((am, g), (chu, chuong)) = (be_rong_gio(k, d), hai_nut_gio(k, d));
+    let ((am, g), (chu, chuong, nha)) = (be_rong_gio(k, d), ba_nut_gio(k, d));
+    if nha > 0.0 {
+        k.bam(Nut::Desktop, o(phai - 44.0, y, 44.0, 44.0), bo);
+        k.v.hinh('\u{E80F}', o(phai - 44.0, y, 44.0, 44.0), 18.0, k.m.chu);
+    }
+    let phai = phai - nha;
     let x = phai - chu - chuong;
     if chuong > 0.0 {
         k.bam(Nut::ThongBao, o(phai - 44.0, y, 44.0, 44.0), bo);
@@ -697,8 +729,8 @@ fn rong_cum(nhiet: Option<u32>) -> f32 {
 
 /// Vòng tròn (dài bao nhiêu phần, màu nền và màu nét) kèm hai dòng số, hoặc một dòng khi dòng sau không có tên.
 #[allow(clippy::too_many_arguments)]
-fn cum(k: &mut K, nut: Nut, bo: f32, x: f32, y: f32, (dai, (nen, net)): (f32, (Mau, Mau)), bieu: fn(&K, f32, f32), ten: [&str; 2], so: [&str; 2], nhiet: Option<u32>) {
-    k.bam(nut, o(x, y, rong_cum(nhiet), 44.0), bo);
+fn cum(k: &mut K, nut: Nut, bo: f32, x: f32, y: f32, (dai, (nen, net)): (f32, (Mau, Mau)), bieu: fn(&K, f32, f32), ten: [&str; 2], so: [&str; 2], nhiet: Option<(u32, [u32; 2])>) {
+    k.bam(nut, o(x, y, rong_cum(nhiet.map(|n| n.0)), 44.0), bo);
     let tam = (x + 29.0, y + 22.0);
     k.v.cung(tam, 16.0, 1.0, 4.0, nen);
     k.v.cung(tam, 16.0, dai, 4.0, net);
@@ -709,8 +741,8 @@ fn cum(k: &mut K, nut: Nut, bo: f32, x: f32, y: f32, (dai, (nen, net)): (f32, (M
         k.v.chu(ten[i], o(x + 58.0, yi, 50.0, 18.0), 13.0, Net::Dam, Can::Trai, if i == 0 { k.m.chu } else { k.m.nhan });
         k.v.chu(so[i], o(x + 94.0, yi, 44.0, 18.0), 13.0, Net::Thuong, Can::Phai, k.m.chu);
     }
-    if let Some(n) = nhiet {
-        k.v.chu(&format!("{n}°C"), o(x + 146.0, y + 4.0, 38.0, 18.0), 13.0, Net::Thuong, Can::Phai, k.m.nhan);
+    if let Some((n, moc)) = nhiet {
+        k.v.chu(&format!("{n}°C"), o(x + 146.0, y + 4.0, 38.0, 18.0), 13.0, Net::Thuong, Can::Phai, mau_nhiet(&k.m, n, moc));
     }
 }
 
@@ -770,17 +802,17 @@ mod tests {
     fn tat_tung_phan() {
         use Phan::*;
         let v = Ve::mo().unwrap();
-        let phan = [ThoiTiet, Nhac, Start, Tim, Khay, Kho, Cpu, Gpu, Mang, Wifi, Loa, AmLich, Gio, ThongBao];
+        let phan = [ThoiTiet, Nhac, Start, Tim, Khay, Kho, Cpu, Gpu, Mang, Wifi, Loa, AmLich, Gio, ThongBao, Desktop];
         let app = vec![AppHien { mo: true, ..Default::default() }; 5];
         for b in [BoCuc::MotThanh, BoCuc::BaCum] {
             let do_thu = |an: Vec<Phan>, ai: usize| {
                 let mut d = DuLieu { app: app.clone(), an, ..day_du() };
                 d.ai.truncate(ai);
                 let mut k = Khung::moi(&v, CaiDat::default().bang(), None, None);
-                let r = ve(&mut k, b, 2560.0, &d);
-                assert!(r[0].1 < r[1].0 && r[1].1 < r[2].0 && r[2].1 <= 2560.0, "{b:?} {:?}: {r:?}", d.an);
+                let r = ve(&mut k, b, 3000.0, &d);
+                assert!(r[0].1 < r[1].0 && r[1].1 < r[2].0 && r[2].1 <= 3000.0, "{b:?} {:?}: {r:?}", d.an);
                 for (i, (a, x)) in k.nut.iter().enumerate() {
-                    assert!(a.left >= 16.0 && a.right <= 2544.0 && a.right - a.left >= 44.0, "{b:?} {:?} {x:?}", d.an);
+                    assert!(a.left >= 16.0 && a.right <= 2984.0 && a.right - a.left >= 44.0, "{b:?} {:?} {x:?}", d.an);
                     assert!(k.nut[i + 1..].iter().all(|(c, _)| a.right <= c.left || c.right <= a.left), "{b:?} {:?}: nut chong nhau", d.an);
                 }
                 (r, k.nut.into_iter().map(|n| n.1).collect::<Vec<_>>())
@@ -802,6 +834,7 @@ mod tests {
                     Wifi => &[Nut::Mang],
                     Loa => &[Nut::Loa],
                     ThongBao => &[Nut::ThongBao],
+                    Desktop => &[Nut::Desktop],
                     _ => &[],
                 };
                 assert_eq!(nut, du.iter().copied().filter(|n| !mat.contains(n)).collect::<Vec<_>>(), "{b:?} {p:?}");
@@ -810,7 +843,7 @@ mod tests {
             assert!(!do_thu(vec![Cpu, Gpu], 2).1.contains(&Nut::Cpu));
             assert!(!do_thu(vec![], 0).1.contains(&Nut::Ai) && do_thu(vec![], 1).1.contains(&Nut::Ai));
             // Chỉ còn một nhóm, hay không còn gì.
-            do_thu(vec![Wifi, Loa, Khay, Kho, AmLich, Gio, ThongBao], 2);
+            do_thu(vec![Wifi, Loa, Khay, Kho, AmLich, Gio, ThongBao, Desktop], 2);
             assert_eq!(do_thu(phan.to_vec(), 0).1.len(), 5, "chi con nut app");
             // Màn hình hẹp, bên phải trống, app thật nhiều: nhóm giữa không được lấn sang thời tiết.
             let mut k = Khung::moi(&v, CaiDat::default().bang(), None, None);
@@ -862,6 +895,14 @@ mod tests {
     }
 
     #[test]
+    fn mau_nhiet_theo_moc() {
+        let m = CaiDat::default().bang();
+        let [xanh, vang, do_] = m.nhiet;
+        assert_eq!([0, 79, 80, 89, 90, 105].map(|t| mau_nhiet(&m, t, MOC_CPU)), [xanh, xanh, vang, vang, do_, do_]);
+        assert_eq!([74, 75, 84, 85].map(|t| mau_nhiet(&m, t, MOC_GPU)), [xanh, vang, vang, do_]);
+    }
+
+    #[test]
     fn gio_cua_bai_hat() {
         assert_eq!([0, 38, 600, 3599, 3661].map(phut), ["0:00", "0:38", "10:00", "59:59", "1:01:01"]);
     }
@@ -883,7 +924,7 @@ mod tests {
         };
         for (i, so) in [11, 20, 40].into_iter().enumerate() {
             let app = hinh.iter().take(so).enumerate().map(|(i, h)| AppHien { hinh: Some(h.clone()), mo: i % 3 == 0, dang: i == 3, ..Default::default() }).collect();
-            let d = DuLieu { app, nhac: day_du().nhac.filter(|_| i == 0), trai: [vec![Khoi::Cpu, Khoi::Gpu], Vec::new(), KHOI.to_vec()][i].clone(), icon: hinh.iter().take(i * 3).cloned().map(Some).collect(), ai: [("Claude", [92, 48, 0][i]), ("Codex", [25, 70, 10][i])].map(cot_thanh).to_vec(), ..day_du() };
+            let d = DuLieu { app, nhiet: Some([45, 82, 95][i]), gpu: Some(Gpu { dung: 50, vram: 50, nhiet: Some([60, 78, 88][i]) }), nhac: day_du().nhac.filter(|_| i == 0), trai: [vec![Khoi::Cpu, Khoi::Gpu], Vec::new(), KHOI.to_vec()][i].clone(), icon: hinh.iter().take(i * 3).cloned().map(Some).collect(), ai: [("Claude", [92, 48, 0][i]), ("Codex", [25, 70, 10][i])].map(cot_thanh).to_vec(), ..day_du() };
             let y = i as i32 * 64;
             anh(&mut t, 0, y, 2560, 60, &|| _ = ve(&mut Khung::moi(&v, mau, None, None), BoCuc::MotThanh, 2560.0, &d));
             anh(&mut t, 0, y + 500, 2560, 64, &|| _ = ve(&mut Khung::moi(&v, mau, None, None), BoCuc::BaCum, 2560.0, &d));

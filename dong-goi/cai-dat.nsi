@@ -4,7 +4,7 @@ Unicode true
 !include x64.nsh
 !include FileFunc.nsh
 !ifndef BAN
-  !define BAN "0.3.6"
+  !define BAN "0.3.7"
 !endif
 !define TEN "HM-taskbar"
 !define GO "Software\Microsoft\Windows\CurrentVersion\Uninstall\ThanhRieng"
@@ -61,8 +61,29 @@ VIAddVersionKey /LANG=${LANG_VIETNAMESE} "LegalCopyright" "Xem GIAY-PHEP.txt"
   ${EndIf}
 !macroend
 
+; File còn bị giữ thì bộ cài chạy ngầm lặng lẽ bỏ qua, máy vẫn chạy bản cũ. Nên chờ mở được để ghi rồi mới chép.
+!macro CHO_FILE TEP
+  ${If} ${FileExists} "${TEP}"
+    ${For} $1 1 150
+      ClearErrors
+      FileOpen $0 "${TEP}" a
+      ${IfNot} ${Errors}
+        FileClose $0
+        ${Break}
+      ${EndIf}
+      Sleep 100
+    ${Next}
+    ${If} ${Errors}
+      MessageBox MB_ICONEXCLAMATION "File ${TEP} đang bị giữ nên chưa cài được. Hãy khởi động lại máy rồi chạy lại bộ cài." /SD IDOK
+      Abort
+    ${EndIf}
+  ${EndIf}
+!macroend
+
 Section
   !insertmacro DONG_APP
+  !insertmacro CHO_FILE "$INSTDIR\thanh-rieng.exe"
+  !insertmacro CHO_FILE "$INSTDIR\thanh-rieng-canh.exe"
   SetOutPath "$INSTDIR"
   File "${NGUON}\thanh-rieng.exe"
   File "${NGUON}\thanh-rieng-canh.exe"
@@ -106,9 +127,14 @@ Section Uninstall
   Delete "$INSTDIR\lich-su.bin"
   Delete "$INSTDIR\cai-dat.tam"
   Delete "$INSTDIR\lich-su.tam"
-  ; Ghi chú và việc cần nhắc là do người dùng viết: hỏi rồi mới xoá, gỡ ngầm thì để lại.
+  ; Ghi chú, việc cần nhắc và mục clipboard đã ghim là của người dùng: hỏi rồi mới xoá, gỡ ngầm thì để lại.
   ${If} ${FileExists} "$INSTDIR\so-tay.*"
-    MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "Xoá luôn ghi chú và lời nhắc bạn đã lưu?" /SD IDNO IDNO giu_so
+  ${OrIf} ${FileExists} "$INSTDIR\ghim-clipboard\*.*"
+    MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "Xoá luôn ghi chú, lời nhắc và mục clipboard bạn đã ghim?" /SD IDNO IDNO giu_so
+    Delete "$INSTDIR\ghim-clipboard\*.txt"
+    Delete "$INSTDIR\ghim-clipboard\*.png"
+    Delete "$INSTDIR\ghim-clipboard\*.tam"
+    RMDir "$INSTDIR\ghim-clipboard"
     Delete "$INSTDIR\so-tay.toml"
     Delete "$INSTDIR\so-tay.tam"
     Delete "$INSTDIR\so-tay.hong"

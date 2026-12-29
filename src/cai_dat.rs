@@ -56,6 +56,8 @@ pub enum Phan {
     AmLich,
     Gio,
     ThongBao,
+    /// Nút ngôi nhà, về màn hình desktop.
+    Desktop,
     /// Bản cũ ghi "ẩn viên thuốc khi rảnh" ở đây; giờ là `CaiDat::ranh`.
     Vien,
     Claude,
