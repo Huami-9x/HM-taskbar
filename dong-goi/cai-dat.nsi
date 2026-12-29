@@ -1,10 +1,10 @@
-﻿; Bộ cài cho riêng tài khoản đang dùng, không cần quyền admin. Build: makensis cai-dat.nsi (sau khi cargo build --release).
+; Bộ cài cho riêng tài khoản đang dùng, không cần quyền admin. Build: makensis cai-dat.nsi (sau khi cargo build --release).
 Unicode true
 !include MUI2.nsh
 !include x64.nsh
 !include FileFunc.nsh
 !ifndef BAN
-  !define BAN "0.3.4"
+  !define BAN "0.3.6"
 !endif
 !define TEN "HM-taskbar"
 !define GO "Software\Microsoft\Windows\CurrentVersion\Uninstall\ThanhRieng"

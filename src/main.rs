@@ -10,6 +10,7 @@ mod bang_tin;
 mod cai_dat;
 mod che;
 mod chup;
+mod chup_che;
 mod cuon;
 mod dieu_khien;
 mod doc_chu;

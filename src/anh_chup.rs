@@ -119,6 +119,8 @@ impl Tam {
 /// Chụp vùng `m` của màn hình.
 pub fn chup(m: &RECT) -> Result<Tam> {
     let t = Tam::moi(rong(m), cao(m))?;
+    // App khác tự chặn chụp cửa sổ của nó; gỡ tạm trong lúc chép màn hình, xong trả lại.
+    let _mo = crate::chup_che::MoChe::mo();
     chup_vao(&t, m)?;
     Ok(t)
 }
