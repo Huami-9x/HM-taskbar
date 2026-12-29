@@ -47,9 +47,15 @@ impl Muc {
 }
 
 impl Ai {
-    /// Phần trăm còn lại của mức gần hết nhất: hết cái nào thì cũng phải dừng.
+    /// Phần trăm còn lại của mức 5 giờ, nhiều nhóm thì lấy nhóm gần hết nhất. AI không có mức 5 giờ thì xét mọi mức.
     pub fn con_lai(&self) -> u32 {
-        self.muc.iter().map(Muc::con).min().unwrap_or(0)
+        let it_nhat = |chi_5_gio: bool| self.muc.iter().filter(|m| !chi_5_gio || m.ten.ends_with("5 giờ")).map(Muc::con).min();
+        it_nhat(true).or_else(|| it_nhat(false)).unwrap_or(0)
+    }
+
+    /// Hạn mức tuần đã đỏ: còn 20% trở xuống. Mức tuần riêng của một model ("Tuần, Opus") không tính, vì model khác vẫn dùng được.
+    pub fn tuan_do(&self) -> bool {
+        self.muc.iter().any(|m| (m.ten == "Tuần" || m.ten.ends_with(", tuần")) && m.con() <= 20)
     }
 
     /// Qua giờ làm mới thì phần đã dùng về 0, dù app kia chưa ghi số mới.
@@ -369,12 +375,25 @@ mod tests {
         let m = |ten: &str, dung, lam_moi| Muc { ten: ten.into(), dung, lam_moi };
         let c = tach_claude(CLAUDE).unwrap();
         assert_eq!(c, Ai { ten: "Claude", muc: vec![m("5 giờ", 34, 1_798_284_600), m("Tuần", 3, i64::MAX)], tien: String::new(), luc: 1_798_273_126 });
-        assert_eq!((c.con_lai(), c.tai(1_798_284_600).con_lai()), (66, 97), "qua gio lam moi thi day lai");
+        assert_eq!((c.con_lai(), c.tai(1_798_284_600).con_lai()), (66, 100), "qua gio lam moi thi day lai");
         assert_eq!([0, 100, 130].map(|dung| m("", dung, 0).con()), [100, 0, 0]);
         let x = tach_codex(CODEX, 7).unwrap();
         assert_eq!((x.con_lai(), x), (29, Ai { ten: "Codex", muc: vec![m("30 ngày", 9, 1_800_164_535), m("5 giờ", 71, i64::MAX)], tien: String::new(), luc: 7 }));
         assert_eq!((tach_claude("{}"), tach_codex("\"rate_limits\":{\"limit_id\":null", 0), tach_codex("", 0)), (None, None, None));
         assert_eq!((ten_khung(10080), ten_khung(1440), ten_khung(300)), ("Tuần".into(), "1 ngày".into(), "5 giờ".into()));
+    }
+
+    #[test]
+    fn ngoai_thanh_hien_muc_5_gio() {
+        let ai = |ds: &[(&str, u32)]| Ai { ten: "", muc: ds.iter().map(|(t, dung)| Muc { ten: t.to_string(), dung: *dung, lam_moi: 0 }).collect(), tien: String::new(), luc: 0 };
+        let con = |ds: &[(&str, u32)]| ai(ds).con_lai();
+        let tuan_do = |ds: &[(&str, u32)]| ai(ds).tuan_do();
+        assert_eq!([79, 80, 100].map(|d| tuan_do(&[("5 giờ", 0), ("Tuần", d)])), [false, true, true]);
+        assert!(!tuan_do(&[("5 giờ", 100), ("Tuần", 10), ("Tuần, Opus", 100)]), "chi xet muc tuan chung");
+        assert!(tuan_do(&[("Gemini, tuần", 10), ("Gemini, 5 giờ", 0), ("Claude/GPT, tuần", 95)]));
+        assert_eq!(con(&[("5 giờ", 20), ("Tuần", 64)]), 80);
+        assert_eq!(con(&[("Gemini, tuần", 90), ("Gemini, 5 giờ", 14), ("Claude/GPT, 5 giờ", 30)]), 70, "nhieu nhom thi lay nhom gan het nhat");
+        assert_eq!(con(&[("30 ngày", 9), ("Tuần", 40)]), 60, "khong co muc 5 gio");
     }
 
     #[test]

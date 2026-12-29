@@ -18,6 +18,8 @@ Nhiệt độ đổi màu theo mức nóng: CPU vàng từ 80°C, đỏ từ 90�
 
 ![Nhiệt độ CPU và GPU: xanh, vàng, đỏ](anh/nhiet-do.png)
 
+![Hạn mức AI và tốc độ mạng: số đỏ là hạn mức tuần sắp hết](anh/ai-mang.png)
+
 ### Clipboard
 
 Giữ lại chữ và ảnh đã chép. Mục nào ghim thì còn nguyên sau khi bấm "Xoá hết" hay tắt app.
@@ -67,7 +69,7 @@ Hai bố cục, nhiều màu, chọn được phần nào hiện trên thanh.
 ### Còn nữa
 
 - **Video nổi:** bấm cụm nhạc trên thanh thì video đang phát hiện trong một cửa sổ nhỏ luôn nằm trên cùng, kéo và đổi cỡ được. Thu nhỏ trình duyệt thì video vẫn chạy.
-- **Hạn mức AI:** Claude Code, Codex, Antigravity. AI bật trước đứng trước.
+- **Hạn mức AI:** Claude Code, Codex, Antigravity. Ngoài thanh hiện phần trăm còn lại của 5 giờ, chữ số đỏ là hạn mức tuần sắp hết, rê chuột để xem đủ. AI bật trước đứng trước.
 
 ## Cài
 

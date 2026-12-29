@@ -940,7 +940,14 @@ fn xep_ai(ds: &[han_muc::Ai], c: &CaiDat) -> Vec<han_muc::Ai> {
 
 /// Tên và phần trăm còn lại để hiện trên thanh.
 fn cot_ai(ds: &[han_muc::Ai]) -> Vec<thanh::Cot> {
-    ds.iter().map(|a| if a.muc.is_empty() { ("DSeek", tien_gon(&a.tien), None) } else { thanh::cot_thanh((if a.ten == "Antigravity" { "Agy" } else { a.ten }, a.con_lai())) }).collect()
+    let cot = |a: &han_muc::Ai| {
+        if a.muc.is_empty() {
+            return ("DSeek", tien_gon(&a.tien), None, false);
+        }
+        let (ten, so, con, _) = thanh::cot_thanh((if a.ten == "Antigravity" { "Agy" } else { a.ten }, a.con_lai()));
+        (ten, so, con, a.tuan_do())
+    };
+    ds.iter().map(cot).collect()
 }
 
 #[test]

@@ -255,12 +255,12 @@ fn khoi(k: &mut K, b: BoCuc, (mut x, y, bo): (f32, f32, f32), trai: bool, them: 
                     p += rong_cot(k, &c) + 14.0;
                 }
             }
-            (_, Khoi::Cpu, Some(c), _) => cum(k, nut, bo, x, y, (c as f32 / 100.0, (k.m.vien, k.m.nhan)), ve_chip, ["CPU", "RAM"], [&format!("{c}%"), &format!("{}%", d.ram)], d.nhiet.map(|t| (t, MOC_CPU))),
-            (_, Khoi::Gpu, _, Some(g)) => cum(k, nut, bo, x, y, (g.dung as f32 / 100.0, (k.m.vien, k.m.nhan)), ve_card, ["GPU", "VRAM"], [&format!("{}%", g.dung), &format!("{}%", g.vram)], g.nhiet.map(|t| (t, MOC_GPU))),
+            (_, Khoi::Cpu, Some(c), _) => cum(k, nut, bo, x, y, (c as f32 / 100.0, (k.m.vien, k.m.nhan)), ve_chip, ["CPU", "RAM"], [(&format!("{c}%"), false), (&format!("{}%", d.ram), false)], d.nhiet.map(|t| (t, MOC_CPU))),
+            (_, Khoi::Gpu, _, Some(g)) => cum(k, nut, bo, x, y, (g.dung as f32 / 100.0, (k.m.vien, k.m.nhan)), ve_card, ["GPU", "VRAM"], [(&format!("{}%", g.dung), false), (&format!("{}%", g.vram), false)], g.nhiet.map(|t| (t, MOC_GPU))),
             _ => {
                 let [mot, hai] = [0, 1].map(|i| d.ai.get(i).cloned().unwrap_or_default());
                 // Hết sạch vẫn chừa một chấm đỏ cho dễ thấy.
-                cum(k, nut, bo, x, y, mot.2.map_or((0.0, (k.m.vien, k.m.nhan)), |c| ((c as f32 / 100.0).max(0.03), hai_mau(k.m.vien, c))), ve_sao, [mot.0, hai.0], [&mot.1, &hai.1], None);
+                cum(k, nut, bo, x, y, mot.2.map_or((0.0, (k.m.vien, k.m.nhan)), |c| ((c as f32 / 100.0).max(0.03), hai_mau(k.m.vien, c))), ve_sao, [mot.0, hai.0], [(&mot.1, mot.3), (&hai.1, hai.3)], None);
             }
         }
         x += rong;
@@ -269,7 +269,7 @@ fn khoi(k: &mut K, b: BoCuc, (mut x, y, bo): (f32, f32, f32), trai: bool, them: 
 
 /// Các cột số của một khối ở bố cục Ba cụm nổi.
 fn cot(n: Khoi, d: &DuLieu) -> Vec<Cot> {
-    let ghep = |hai: [Cot; 2], ten, nhiet: Option<u32>| hai.into_iter().chain(nhiet.map(|t| (ten, format!("{t}°C"), None))).collect();
+    let ghep = |hai: [Cot; 2], ten, nhiet: Option<u32>| hai.into_iter().chain(nhiet.map(|t| (ten, format!("{t}°C"), None, false))).collect();
     match (n, d.cpu, d.gpu) {
         (Khoi::Cpu, Some(c), _) => ghep([("CPU", c), ("RAM", d.ram)].map(cot_thanh), "Nhiệt CPU", d.nhiet),
         (Khoi::Gpu, _, Some(g)) => ghep([("GPU", g.dung), ("VRAM", g.vram)].map(cot_thanh), "Nhiệt GPU", g.nhiet),
@@ -278,11 +278,11 @@ fn cot(n: Khoi, d: &DuLieu) -> Vec<Cot> {
     }
 }
 
-/// Một cột số ở bố cục Ba cụm nổi: tên, chữ, và phần trăm nếu có vạch đo ở dưới.
-pub type Cot = (&'static str, String, Option<u32>);
+/// Một cột số ở bố cục Ba cụm nổi: tên, chữ, phần trăm nếu có vạch đo ở dưới, và chữ có đỏ không.
+pub type Cot = (&'static str, String, Option<u32>, bool);
 
 pub fn cot_thanh((ten, v): (&'static str, u32)) -> Cot {
-    (ten, format!("{v}%"), Some(v))
+    (ten, format!("{v}%"), Some(v), false)
 }
 
 fn rong_cot(k: &K, c: &Cot) -> f32 {
@@ -314,7 +314,7 @@ fn hai_mau(vien: Mau, con: u32) -> (Mau, Mau) {
 fn ve_cot(k: &K, c: &Cot, x: f32, (nen, net): (Mau, Mau)) {
     let r = rong_cot(k, c);
     k.v.chu(c.0, o(x, 13.0, r + 4.0, 15.0), 12.0, Net::Thuong, Can::Trai, k.m.phu);
-    k.v.chu(&c.1, o(x, 28.0, r + 4.0, 18.0), 15.0, Net::Dam, Can::Trai, if c.2.is_some() { k.m.chu } else { net });
+    k.v.chu(&c.1, o(x, 28.0, r + 4.0, 18.0), 15.0, Net::Dam, Can::Trai, if c.3 { k.m.nhiet[2] } else if c.2.is_some() { k.m.chu } else { net });
     if let Some(v) = c.2 {
         k.v.dac(o(x, 47.0, 46.0, 3.0), 1.5, nen);
         k.v.dac(o(x, 47.0, (46.0 * v.min(100) as f32 / 100.0).max(3.0), 3.0), 1.5, net);
@@ -716,9 +716,15 @@ fn gio(k: &mut K, phai: f32, y: f32, bo: f32, d: &DuLieu) -> f32 {
 const RONG_MANG: f32 = 96.0;
 
 fn mang(k: &K, x: f32, y: f32, d: &DuLieu) {
-    for (i, (mui, m)) in [("↓", k.m.xuong), ("↑", k.m.len)].into_iter().enumerate() {
+    // Tải xuống xanh, tải lên đỏ. Tự vẽ vì nét đậm nhất của phông chữ vẫn mảnh.
+    for (i, (huong, m)) in [(1.0, k.m.nhiet[0]), (-1.0, k.m.nhiet[2])].into_iter().enumerate() {
         let yi = y + 5.0 + i as f32 * 17.0;
-        k.v.chu(mui, o(x, yi, 14.0, 17.0), 13.0, Net::Dam, Can::Trai, m);
+        let (cx, cy) = (x + 5.0, yi + 9.0);
+        let dau = (cx, cy + 5.0 * huong);
+        k.v.duong((cx, cy - 5.0 * huong), dau, 2.0, m);
+        for ben in [-4.0, 4.0] {
+            k.v.duong((cx + ben, cy + huong), dau, 2.0, m);
+        }
         k.v.chu(&d.mang[i], o(x + 14.0, yi, 82.0, 17.0), 13.0, Net::Thuong, Can::Trai, k.m.chu);
     }
 }
@@ -729,7 +735,7 @@ fn rong_cum(nhiet: Option<u32>) -> f32 {
 
 /// Vòng tròn (dài bao nhiêu phần, màu nền và màu nét) kèm hai dòng số, hoặc một dòng khi dòng sau không có tên.
 #[allow(clippy::too_many_arguments)]
-fn cum(k: &mut K, nut: Nut, bo: f32, x: f32, y: f32, (dai, (nen, net)): (f32, (Mau, Mau)), bieu: fn(&K, f32, f32), ten: [&str; 2], so: [&str; 2], nhiet: Option<(u32, [u32; 2])>) {
+fn cum(k: &mut K, nut: Nut, bo: f32, x: f32, y: f32, (dai, (nen, net)): (f32, (Mau, Mau)), bieu: fn(&K, f32, f32), ten: [&str; 2], so: [(&str, bool); 2], nhiet: Option<(u32, [u32; 2])>) {
     k.bam(nut, o(x, y, rong_cum(nhiet.map(|n| n.0)), 44.0), bo);
     let tam = (x + 29.0, y + 22.0);
     k.v.cung(tam, 16.0, 1.0, 4.0, nen);
@@ -739,7 +745,7 @@ fn cum(k: &mut K, nut: Nut, bo: f32, x: f32, y: f32, (dai, (nen, net)): (f32, (M
     for i in 0..if mot { 1 } else { 2 } {
         let yi = y + if mot { 13.0 } else { 4.0 } + i as f32 * 18.0;
         k.v.chu(ten[i], o(x + 58.0, yi, 50.0, 18.0), 13.0, Net::Dam, Can::Trai, if i == 0 { k.m.chu } else { k.m.nhan });
-        k.v.chu(so[i], o(x + 94.0, yi, 44.0, 18.0), 13.0, Net::Thuong, Can::Phai, k.m.chu);
+        k.v.chu(so[i].0, o(x + 94.0, yi, 44.0, 18.0), 13.0, Net::Thuong, Can::Phai, if so[i].1 { k.m.nhiet[2] } else { k.m.chu });
     }
     if let Some((n, moc)) = nhiet {
         k.v.chu(&format!("{n}°C"), o(x + 146.0, y + 4.0, 38.0, 18.0), 13.0, Net::Thuong, Can::Phai, mau_nhiet(&k.m, n, moc));
@@ -924,7 +930,7 @@ mod tests {
         };
         for (i, so) in [11, 20, 40].into_iter().enumerate() {
             let app = hinh.iter().take(so).enumerate().map(|(i, h)| AppHien { hinh: Some(h.clone()), mo: i % 3 == 0, dang: i == 3, ..Default::default() }).collect();
-            let d = DuLieu { app, nhiet: Some([45, 82, 95][i]), gpu: Some(Gpu { dung: 50, vram: 50, nhiet: Some([60, 78, 88][i]) }), nhac: day_du().nhac.filter(|_| i == 0), trai: [vec![Khoi::Cpu, Khoi::Gpu], Vec::new(), KHOI.to_vec()][i].clone(), icon: hinh.iter().take(i * 3).cloned().map(Some).collect(), ai: [("Claude", [92, 48, 0][i]), ("Codex", [25, 70, 10][i])].map(cot_thanh).to_vec(), ..day_du() };
+            let d = DuLieu { app, nhiet: Some([45, 82, 95][i]), gpu: Some(Gpu { dung: 50, vram: 50, nhiet: Some([60, 78, 88][i]) }), nhac: day_du().nhac.filter(|_| i == 0), trai: [vec![Khoi::Cpu, Khoi::Gpu], Vec::new(), KHOI.to_vec()][i].clone(), icon: hinh.iter().take(i * 3).cloned().map(Some).collect(), ai: [("Claude", [92, 48, 0][i]), ("Codex", [25, 70, 10][i])].map(cot_thanh).map(|c| (c.0, c.1, c.2, i == 0 && c.0 == "Claude")).to_vec(), ..day_du() };
             let y = i as i32 * 64;
             anh(&mut t, 0, y, 2560, 60, &|| _ = ve(&mut Khung::moi(&v, mau, None, None), BoCuc::MotThanh, 2560.0, &d));
             anh(&mut t, 0, y + 500, 2560, 64, &|| _ = ve(&mut Khung::moi(&v, mau, None, None), BoCuc::BaCum, 2560.0, &d));

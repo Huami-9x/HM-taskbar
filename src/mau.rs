@@ -89,14 +89,13 @@ pub struct Bang {
     pub phu: Mau,
     pub nhan: Mau,
     pub dam: Mau,
-    pub xuong: Mau,
     pub len: Mau,
     /// Nhiệt độ: mát, ấm, nóng. Cố định, không theo màu nhấn.
     pub nhiet: [Mau; 3],
 }
 
 pub fn bang(n: &Nen, nhan: Mau) -> Bang {
-    Bang { nen: n.nen, nen2: n.nen2, vien: n.vien, chu: n.chu, phu: n.phu, nhan: hop_nen(nhan, n), dam: nhan, xuong: hop_nen(Mau(0x6FE3A5), n), len: hop_nen(Mau(0x7DB7FF), n), nhiet: [0x22C55E, 0xFFB800, 0xFF4343].map(|c| hop_nen(Mau(c), n)) }
+    Bang { nen: n.nen, nen2: n.nen2, vien: n.vien, chu: n.chu, phu: n.phu, nhan: hop_nen(nhan, n), dam: nhan, len: hop_nen(Mau(0x7DB7FF), n), nhiet: [0x22C55E, 0xFFB800, 0xFF4343].map(|c| hop_nen(Mau(c), n)) }
 }
 
 #[cfg(test)]
@@ -114,14 +113,14 @@ mod tests {
             for m in WINDOWS.into_iter().map(Mau).chain([HONG, Mau(0), Mau(0xFFFFFF)]) {
                 let b = bang(n, m);
                 for nen in [b.nen, b.nen2] {
-                    for chu in [b.chu, b.phu, b.nhan, b.xuong, b.len].into_iter().chain(b.nhiet) {
+                    for chu in [b.chu, b.phu, b.nhan, b.len].into_iter().chain(b.nhiet) {
                         dat(chu, nen, n.ten);
                     }
                 }
                 dat(chu_tren(b.dam), b.dam, "nut");
             }
         }
-        assert_eq!(so, 5 * 51 * 17);
+        assert_eq!(so, 5 * 51 * 15);
     }
 
     #[test]
