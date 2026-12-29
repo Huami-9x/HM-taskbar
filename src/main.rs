@@ -25,6 +25,7 @@ mod lich_su;
 mod mau;
 mod may;
 mod menu_start;
+mod ngoai_man;
 mod nhac;
 mod nhac_viec;
 mod o_go;
@@ -41,7 +42,9 @@ mod tien_trinh;
 mod tim_file;
 mod ung_dung;
 mod ve;
+mod video_noi;
 mod vien;
+mod vung_video;
 mod xem_truoc;
 
 use std::cell::RefCell;
@@ -81,6 +84,7 @@ use thanh::{AppHien, DuLieu, NhacHien, Nut};
 use thong_bao::Bang;
 use ung_dung::{DangMo, Nhom, Viec};
 use ve::{Huong, Khung, O, Ve, tim};
+use video_noi::VideoNoi;
 use vien::{Bam, Vien};
 use xem_truoc::Xem;
 
@@ -182,6 +186,7 @@ struct App {
     start: menu_start::Start,
     tin: bang_tin::Tin,
     xem: Xem,
+    video: VideoNoi,
     so: SoTay,
     /// Nhiệt độ CPU và lúc nhận được.
     nhiet: Option<(u32, Instant)>,
@@ -229,6 +234,8 @@ impl App {
         self.dat_kho();
         self.ve_start();
         self.ve_tin();
+        self.video.quen();
+        self.xem_video();
         phim::dat(&mut self.moc, self.thanh, [if self.c.phim_chup { TIN_CHUP } else { 0 }, if self.c.phim_may { TIN_QUAN_LY } else { 0 }]);
     }
 
@@ -355,6 +362,7 @@ impl App {
         self.ve_start();
         self.ve_tin();
         self.ve_xem();
+        self.xem_video();
     }
 
     /// Chỗ của một nút trên màn hình, theo điểm ảnh.
@@ -1100,6 +1108,7 @@ extern "system" fn tin_thanh(h: HWND, tin: u32, wp: WPARAM, lp: LPARAM) -> LRESU
                 (a.che, a.bang, a.quay) = (None, None, None);
                 a.cat_so();
             });
+            ngoai_man::tra_het();
             lich_su::ghi_ra();
         }
         lich_su::TIN_GHI => lich_su::ghi_ra(),
@@ -1146,12 +1155,7 @@ extern "system" fn tin_thanh(h: HWND, tin: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             Some(Nut::Tim) => bam_phim(&[VK_LWIN, VK_S]),
             Some(Nut::Gio | Nut::ThongBao) => bang_tin::mo(false),
             Some(Nut::ThoiTiet) => chon_noi(h),
-            Some(Nut::Nhac) => {
-                let ma = NHAC.lock().unwrap().as_ref().map(|n| n.ma.clone());
-                if let Some(ma) = ma {
-                    toi_app(&ma);
-                }
-            }
+            Some(Nut::Nhac) => _ = app(App::bam_video),
             Some(n @ (Nut::Lui | Nut::Phat | Nut::Toi)) => _ = app(|a| a.nhac.send(match n { Nut::Lui => Lenh::Lui, Nut::Phat => Lenh::Phat, _ => Lenh::Toi })),
             None => {}
         },
@@ -1174,6 +1178,7 @@ extern "system" fn tin_thanh(h: HWND, tin: u32, wp: WPARAM, lp: LPARAM) -> LRESU
                 (a.che, a.bang) = (None, None);
                 a.cat_so();
             });
+            ngoai_man::tra_het();
             lich_su::ghi_ra();
             unsafe { PostQuitMessage(0) };
         }
@@ -1402,8 +1407,11 @@ fn main() -> Result<()> {
         let o_start = tao(w!("ThanhRieng.Start"), w!("Menu Start"), Some(menu_start::tin_start), WS_EX_TOPMOST | WS_EX_TOOLWINDOW)?;
         let o_tin = tao(w!("ThanhRieng.Tin"), w!("Thông báo và lịch"), Some(bang_tin::tin_bang_tin), WS_EX_TOPMOST | WS_EX_TOOLWINDOW)?;
         let o_xem = tao(w!("ThanhRieng.Xem"), w!("Xem trước cửa sổ"), Some(xem_truoc::tin_xem), WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)?;
+        let o_video = tao(video_noi::LOP, w!("Video nổi"), Some(video_noi::tin_video), WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)?;
+        let nut_video = tao(w!("ThanhRieng.NutVideo"), w!("Tắt video nổi"), Some(video_noi::tin_nut_video), WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)?;
         [thanh, o_vien, o_tin].into_iter().for_each(keo_tha::nhan_tep);
 
+        ngoai_man::tra_het();
         let so = thanh.0 as isize;
         let bao = move || gui(so, TIN_SO);
         let c = CaiDat::doc();
@@ -1459,6 +1467,7 @@ fn main() -> Result<()> {
             start: menu_start::Start::moi(o_start),
             tin: bang_tin::Tin::moi(o_tin),
             xem: Xem::moi(o_xem),
+            video: VideoNoi::moi(o_video, nut_video, vung_video::chay(bao)),
             so: SoTay::mo(std::env::current_exe().unwrap_or_default().with_file_name("so-tay.toml")),
             nhiet: None,
             loi_nhiet: None,

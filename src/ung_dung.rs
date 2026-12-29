@@ -249,6 +249,7 @@ impl DangMo {
 /// Đưa cửa sổ lên trước. Start hay Tìm kiếm đang mở thì phải đóng nó trước, không thì Windows chỉ nháy nút.
 pub fn dua_len(h: isize) {
     let h = HWND(h as *mut _);
+    crate::ngoai_man::tra(h, false);
     unsafe {
         let truoc = GetForegroundWindow();
         let ten = exe_cua(pid_cua(truoc)).unwrap_or_default().to_lowercase();
@@ -272,11 +273,44 @@ pub fn muc_cua_ma(ma: &str) -> Option<String> {
     ma_sach(ma).then(|| format!("{APPS}{ma}"))
 }
 
-/// Cửa sổ đang mở của app có mã `ma`. Trình duyệt và vài app báo tên file chạy thay cho mã.
+fn ten_file(t: &str) -> String {
+    t.rsplit('\\').next().unwrap_or_default().to_lowercase().trim_end_matches(".exe").to_string()
+}
+
+/// Trình duyệt và vài app báo tên file chạy thay cho mã.
+fn cung_ten(c: &CuaSo, ma: &str) -> bool {
+    !c.exe.is_empty() && ten_file(&c.exe) == ten_file(ma)
+}
+
+fn dung_ma(c: &CuaSo, ma: &str) -> bool {
+    c.ma.as_deref().is_some_and(|m| giong(m, ma))
+}
+
+/// Cửa sổ đang mở của app có mã `ma`.
 fn cua_so_cua(ds: &[CuaSo], ma: &str) -> Option<isize> {
-    let ten = |t: &str| t.rsplit('\\').next().unwrap_or_default().to_lowercase().trim_end_matches(".exe").to_string();
-    let dung_ma = ds.iter().find(|c| c.ma.as_deref().is_some_and(|m| giong(m, ma)));
-    dung_ma.or_else(|| ds.iter().find(|c| !c.exe.is_empty() && ten(&c.exe) == ten(ma))).map(|c| c.h)
+    ds.iter().find(|c| dung_ma(c, ma)).or_else(|| ds.iter().find(|c| cung_ten(c, ma))).map(|c| c.h)
+}
+
+/// Tên cửa sổ có mang tên bài không: 2 là mở đầu bằng tên bài, 1 là có ở trong, 0 là không.
+fn khop_bai(cua_so: &str, bai: &str) -> u8 {
+    let gon = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+    let (t, bai) = (gon(cua_so), gon(bai).chars().take(100).collect::<String>());
+    // YouTube thêm số thông báo ở đầu: "(3) Tên bài".
+    let t = t.strip_prefix('(').and_then(|s| s.split_once(") ")).filter(|s| s.0.chars().all(|c| c.is_ascii_digit() || c == '+')).map_or(&*t, |s| s.1);
+    if bai.is_empty() { 0 } else if t.starts_with(&bai) { 2 } else { t.contains(&bai) as u8 }
+}
+
+/// Cửa sổ của app `ma` đang phát `bai`, và tên cửa sổ có đúng là tên bài không. Không cái nào trùng tên thì ưu tiên
+/// cửa sổ `cu` đã biết trước đó.
+pub fn cua_so_phat<'a>(ds: &'a [CuaSo], ma: &str, bai: &str, cu: isize) -> Option<(&'a CuaSo, bool)> {
+    let hop = ds.iter().filter(|c| dung_ma(c, ma) || cung_ten(c, ma));
+    // `max_by_key` lấy cái cuối khi bằng nhau, nên đi ngược để được cái mở trước.
+    hop.rev().max_by_key(|c| (khop_bai(&c.ten, bai), c.h == cu, dung_ma(c, ma))).map(|c| (c, khop_bai(&c.ten, bai) > 0))
+}
+
+/// Trình duyệt có nhiều thẻ. Trang web cài thành app thì chỉ có một, không tính.
+pub fn la_trinh_duyet(c: &CuaSo) -> bool {
+    ["chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "browser"].contains(&&*ten_file(&c.exe)) && !c.ma.as_deref().is_some_and(|m| m.contains("_crx_"))
 }
 
 /// Đưa app có mã `ma` lên trước, chưa mở thì mở. Không mở được (thông báo của chính Windows) thì hiện danh sách thông báo.
@@ -548,6 +582,24 @@ fn mo(muc: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chon_dung_cua_so_dang_phat() {
+        let c = |h, ten: &str, ma: Option<&str>, exe: &str| CuaSo { h, ten: ten.into(), ma: ma.map(Into::into), exe: exe.into() };
+        let chrome = r"C:\Chrome\chrome.exe";
+        let ds = [
+            c(1, "Thư đến - Google Chrome", Some("Chrome"), chrome),
+            c(2, "Nghe thử Nơi này có anh - Google Chrome", Some("Chrome"), chrome),
+            c(3, "(12) Nơi  này có anh | MV - YouTube - Google Chrome", Some("Chrome.Profile2"), chrome),
+            c(4, "Nhạc", Some("Chrome._crx_abc"), chrome),
+            c(5, "Spotify Premium", None, r"C:\S\Spotify.exe"),
+        ];
+        let hoi = |ma, bai, cu| cua_so_phat(&ds, ma, bai, cu).map(|(c, k)| (c.h, k));
+        assert_eq!(hoi("Chrome", "Nơi này có anh", 0), Some((3, true)), "ho so Chrome khac van nhan ra nho ten bai");
+        assert_eq!((hoi("Chrome", "Bài lạ", 0), hoi("Chrome", "Bài lạ", 2)), (Some((1, false)), Some((2, false))));
+        assert_eq!((hoi("Spotify.exe", "Bài lạ", 0), hoi("VLC", "a", 0), hoi("Chrome", "", 0)), (Some((5, false)), None, Some((1, false))));
+        assert_eq!(ds.iter().map(la_trinh_duyet).collect::<Vec<_>>(), [true, true, true, false, false]);
+    }
 
     #[test]
     fn sua_ten_bi_vo_chu() {

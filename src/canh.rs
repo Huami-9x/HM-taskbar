@@ -1,9 +1,11 @@
 #![windows_subsystem = "windows"]
-//! Tiến trình canh: app chính tắt ngang thì trả lại taskbar Windows.
+//! Tiến trình canh: app chính tắt ngang thì trả lại taskbar Windows và cửa sổ đang để ngoài màn hình.
 //! Tự mở file này bằng tay cũng trả lại taskbar (và tắt app nếu app còn chạy).
 
 #[allow(dead_code)] // app dùng phần che, tiến trình canh chỉ dùng phần trả
 mod taskbar;
+#[allow(dead_code)]
+mod ngoai_man;
 
 use std::process::Command;
 
@@ -33,6 +35,7 @@ fn canh(pid: &str) {
         if let Ok(p) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid.parse().unwrap_or(0)) {
             WaitForSingleObject(p, INFINITE);
         }
+        ngoai_man::tra_het();
         if taskbar::dang_che() && GetSystemMetrics(SM_SHUTTINGDOWN) == 0 {
             taskbar::tra();
         }

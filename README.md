@@ -12,6 +12,7 @@ App không sửa file nào của Windows. Tắt app thì taskbar cũ hiện lạ
 
 - **Thanh dưới màn hình:** app ghim và app đang mở, khay icon (kéo ra thanh được), thời tiết, nhạc, CPU, RAM, GPU, tốc độ mạng, giờ có giây, âm lịch. Hai bố cục, nhiều màu, chọn được phần nào hiện.
 - **Viên thuốc** ở mép trên: thông báo, nhạc, âm lượng (lăn chuột để chỉnh). Bấm vào ra bảng thông báo, nhắc việc, ghi chú, kệ để file tạm, Wi-Fi, Bluetooth, độ sáng.
+- **Video nổi:** bấm cụm nhạc trên thanh thì video đang phát hiện trong một cửa sổ nhỏ luôn nằm trên cùng, kéo và đổi cỡ được. Thu nhỏ trình duyệt thì video vẫn chạy.
 - **Chụp màn hình** bằng `PrtSc`: vẽ, làm mờ, đọc chữ tiếng Việt, chụp cuộn trang, quay video.
 - **Quản lý máy** bằng `Ctrl+Shift+Esc`: tiến trình, biểu đồ, app chạy cùng Windows, tìm app đang giữ file.
 - **Menu Start** (tắt sẵn): tìm app và mọi file trên các ổ NTFS.

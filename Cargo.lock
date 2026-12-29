@@ -109,7 +109,7 @@ dependencies = [
 
 [[package]]
 name = "thanh-rieng"
-version = "0.3.2"
+version = "0.3.4"
 dependencies = [
  "serde",
  "skyfsnap-ocr",
