@@ -4,7 +4,7 @@ Unicode true
 !include x64.nsh
 !include FileFunc.nsh
 !ifndef BAN
-  !define BAN "0.3.11"
+  !define BAN "0.3.12"
 !endif
 !define TEN "HM-taskbar"
 !define GO "Software\Microsoft\Windows\CurrentVersion\Uninstall\ThanhRieng"

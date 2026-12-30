@@ -22,7 +22,7 @@ Nhiệt độ đổi màu theo mức nóng: CPU vàng từ 80°C, đỏ từ 90�
 
 ### Clipboard
 
-Giữ lại chữ và ảnh đã chép. Mục nào ghim thì còn nguyên sau khi bấm "Xoá hết" hay tắt app.
+Giữ lại 100 mục đã chép gần nhất, trong đó tối đa 50 ảnh. Copy chữ thì viên thuốc hiện đoạn vừa chép. Mục nào ghim thì còn nguyên sau khi bấm "Xoá hết" hay tắt app.
 
 ![Clipboard với chữ và ảnh đã ghim](anh/clipboard.png)
 

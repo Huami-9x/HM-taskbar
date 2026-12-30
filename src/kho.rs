@@ -1,6 +1,7 @@
 //! Kho: những thứ vừa chép (chỉ giữ trong RAM, tắt app là hết, trừ mục người dùng ghim) và ảnh, video đã chụp bằng app.
 //! Không đụng tới Win+V của Windows. App giữ mật khẩu đánh dấu "đừng ghi lại" thì ở đây cũng bỏ qua.
 
+use std::collections::VecDeque;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -27,6 +28,7 @@ use crate::chup::bao_vien;
 use crate::hinh::{self, Anh};
 use crate::quay::thu_muc_video;
 use crate::thanh::Nut as NutThanh;
+use crate::thong_bao::{self, ThongBao};
 use crate::ve::{Can, Huong, Khung, Net, O, di, o, tim};
 use crate::{App, app, diem, gio_ngay, gui, theo_doi_chuot, ung_dung};
 
@@ -38,8 +40,11 @@ const DAU: f32 = 64.0;
 const HANG: f32 = 64.0;
 const THAY: usize = 7;
 /// Giữ bấy nhiêu mục chưa ghim, trong đó ảnh nhiều nhất bấy nhiêu.
-const TOI_DA: usize = 30;
-const ANH_TOI_DA: usize = 10;
+const TOI_DA: usize = 100;
+const ANH_TOI_DA: usize = 50;
+/// Các ảnh chưa ghim cộng lại nặng nhất bấy nhiêu byte, kẻo tốn RAM.
+const ANH_NANG: usize = 200 << 20;
+const DA_CHEP: &str = "Đã chép chữ";
 /// Chữ dài hơn (đơn vị UTF-16) hay ảnh nhiều điểm hơn thì không giữ, kẻo tốn RAM.
 const CHU_DAI: usize = 200_000;
 const ANH_LON: i64 = 60_000_000;
@@ -165,14 +170,16 @@ fn len_dau(ds: &mut Vec<Arc<Muc>>, dau: u64) -> bool {
 
 fn them(ds: &mut Vec<Arc<Muc>>, m: Muc) {
     ds.insert(0, Arc::new(m));
-    let (mut so, mut anh) = (0, 0);
+    let (mut so, mut anh, mut nang) = (0, 0, 0);
     ds.retain(|m| {
         if m.ghim.load(Relaxed) {
             return true;
         }
-        let la_anh = matches!(m.chua, Chua::Anh(..));
-        anh += la_anh as usize;
-        let giu = so < TOI_DA && (!la_anh || anh <= ANH_TOI_DA);
+        let mut giu = so < TOI_DA;
+        if let Chua::Anh(b, ..) = &m.chua {
+            (anh, nang) = (anh + 1, nang + b.len());
+            giu &= anh <= ANH_TOI_DA && (anh == 1 || nang <= ANH_NANG);
+        }
         so += giu as usize;
         giu
     });
@@ -307,6 +314,23 @@ fn doc_clipboard() -> Option<DocDuoc> {
     }
 }
 
+/// Đầu đoạn chữ, gom về một dòng.
+fn gon(t: &str) -> String {
+    t.chars().take(400).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Chép liền tay thì lời báo cũ còn đang chờ bị bỏ, kẻo chúng nối đuôi nhau.
+fn xep_bao(h: &mut VecDeque<ThongBao>, t: &str) {
+    h.retain(|b| b.tieu_de != DA_CHEP);
+    h.push_front(ThongBao { tieu_de: DA_CHEP.into(), noi_dung: gon(t), tep: Some(String::new()), ..Default::default() });
+}
+
+/// Chính app này vừa chép thì nơi chép đã báo rồi.
+fn app_tu_chep() -> bool {
+    let mut pid = 0;
+    unsafe { GetClipboardOwner().is_ok_and(|h| GetWindowThreadProcessId(h, Some(&mut pid)) != 0) && pid == std::process::id() }
+}
+
 /// Đọc thứ vừa chép vào kho.
 fn doc() {
     let (dau, luc) = (|b: &[u8]| dau_vet(b), bay_gio());
@@ -314,6 +338,11 @@ fn doc() {
         Some(DocDuoc::Chu(t)) => {
             let mut ds = CLIP.lock().unwrap();
             let dau = dau(t.as_bytes());
+            // Có app báo một lần chép thành nhiều lần cách nhau một chút.
+            let lap = ds.first().is_some_and(|m| m.dau == dau && luc - m.luc <= 1);
+            if !lap && !app_tu_chep() {
+                xep_bao(&mut thong_bao::HANG.lock().unwrap(), &t);
+            }
             if !len_dau(&mut ds, dau) {
                 them(&mut ds, Muc { dau, chua: Chua::Chu(t), hinh: None, luc, ghim: false.into() });
             }
@@ -380,7 +409,7 @@ fn chay(h: isize, thanh: isize) -> Sender<Viec> {
     std::thread::spawn(move || {
         let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
         let tim_muc = |dau: u64| CLIP.lock().unwrap().iter().find(|m| m.dau == dau).cloned();
-        let mut cho: std::collections::VecDeque<Viec> = Default::default();
+        let mut cho: VecDeque<Viec> = Default::default();
         while let Some(v) = cho.pop_front().or_else(|| nhan.recv().ok()) {
             match v {
                 Viec::Doc => {
@@ -495,7 +524,7 @@ fn cac_hang(trang: usize, dau: usize) -> Vec<Hien> {
             let (luc, ghim) = (gio_ngay(m.luc, nay), Some(m.ghim.load(Relaxed)));
             match &m.chua {
                 Chua::Chu(t) => {
-                    let gon = t.chars().take(400).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ");
+                    let gon = gon(t);
                     Hien { la: La::Clip(m.dau), hinh: None, bieu: if gon.starts_with("http://") || gon.starts_with("https://") { '\u{E71B}' } else { '\u{E8D2}' }, chinh: gon, phu: format!("{} ký tự, {luc}", t.chars().count()), chep: false, luu: false, ghim }
                 }
                 Chua::Anh(_, r, c) => Hien { la: La::Clip(m.dau), hinh: m.hinh.clone(), bieu: '\u{E8B9}', chinh: format!("Ảnh {r} × {c}"), phu: luc, chep: false, luu: true, ghim },
@@ -569,8 +598,11 @@ fn ve(k: &mut Khung<Nut>, b: BoCuc, trang: usize, dau: usize, tong: usize, hang:
             }
         }
         let rong = phai - 6.0 - 76.0;
-        k.v.chu_gon(&h.chinh, o(76.0, y + 11.0, rong, 22.0), 14.0, Net::Thuong, false, m.chu);
-        k.v.chu_gon(&h.phu, o(76.0, y + 33.0, rong, 18.0), 12.0, Net::Thuong, false, m.phu);
+        // Chữ dài thì hai dòng.
+        let dai = k.v.rong(&h.chinh, 14.0, Net::Thuong) > rong;
+        let (tren, cao, duoi) = if dai { (4.0, 38.0, 42.0) } else { (11.0, 22.0, 33.0) };
+        k.v.chu_gon(&h.chinh, o(76.0, y + tren, rong, cao), 14.0, Net::Thuong, dai, m.chu);
+        k.v.chu_gon(&h.phu, o(76.0, y + duoi, rong, 18.0), 12.0, Net::Thuong, false, m.phu);
     }
     if tong > THAY {
         let (cao, dai) = (THAY as f32 * HANG, (THAY as f32 / tong as f32 * THAY as f32 * HANG).max(28.0));
@@ -801,12 +833,19 @@ mod tests {
     #[test]
     fn giu_dung_so_muc() {
         let mut ds = Vec::new();
-        (0..50).for_each(|i| them(&mut ds, muc(i, i % 2 == 0)));
+        (0..300).for_each(|i| them(&mut ds, muc(i, i % 3 != 0)));
         assert_eq!(ds.len(), TOI_DA);
         assert_eq!(ds.iter().filter(|m| matches!(m.chua, Chua::Anh(..))).count(), ANH_TOI_DA);
-        assert_eq!(ds[0].dau, 49);
-        assert!(len_dau(&mut ds, 45) && !len_dau(&mut ds, 999));
-        assert_eq!((ds[0].dau, ds[1].dau, ds.len()), (45, 49, TOI_DA), "chep lai thi len dau, khong lap");
+        assert_eq!(ds[0].dau, 299);
+        assert!(len_dau(&mut ds, 295) && !len_dau(&mut ds, 999));
+        assert_eq!((ds[0].dau, ds[1].dau, ds.len()), (295, 299, TOI_DA), "chep lai thi len dau, khong lap");
+        // Ảnh nặng thì giữ ít hơn, nhưng ảnh vừa chép thì luôn còn.
+        let nang = |dau, phan| Muc { chua: Chua::Anh(vec![0; ANH_NANG / phan], 1, 1), ..muc(dau, true) };
+        let mut ds = Vec::new();
+        (0..5).for_each(|i| them(&mut ds, nang(i, 3)));
+        assert_eq!(ds.iter().map(|m| m.dau).collect::<Vec<_>>(), [4, 3, 2]);
+        them(&mut ds, Muc { chua: Chua::Anh(vec![0; ANH_NANG + 1], 1, 1), ..muc(9, true) });
+        assert_eq!(ds.iter().map(|m| m.dau).collect::<Vec<_>>(), [9]);
     }
 
     #[test]
@@ -814,10 +853,10 @@ mod tests {
         let mut ds = Vec::new();
         (0..3).for_each(|i| them(&mut ds, muc(i, i == 0)));
         ds.iter().filter(|m| m.dau < 2).for_each(|m| m.ghim.store(true, Relaxed));
-        (10..90).for_each(|i| them(&mut ds, muc(i, i % 2 == 0)));
-        assert_eq!((ds[0].dau, ds[1].dau, ds[2].dau, ds.len()), (1, 0, 89, TOI_DA + 2), "muc ghim khong bi day ra, khong tinh vao gioi han");
-        assert!(len_dau(&mut ds, 0) && len_dau(&mut ds, 80));
-        assert_eq!((ds[0].dau, ds[1].dau, ds[2].dau), (1, 0, 80), "chep lai muc ghim thi no dung yen");
+        (10..290).for_each(|i| them(&mut ds, muc(i, i % 3 != 0)));
+        assert_eq!((ds[0].dau, ds[1].dau, ds[2].dau, ds.len()), (1, 0, 289, TOI_DA + 2), "muc ghim khong bi day ra, khong tinh vao gioi han");
+        assert!(len_dau(&mut ds, 0) && len_dau(&mut ds, 280));
+        assert_eq!((ds[0].dau, ds[1].dau, ds[2].dau), (1, 0, 280), "chep lai muc ghim thi no dung yen");
 
         let d = std::env::temp_dir().join(format!("thanh-rieng-ghim-{}", std::process::id()));
         let png = anh_chup::thanh_png(&[9, 8, 7, 255].repeat(6), 3, 2).unwrap();
@@ -840,6 +879,14 @@ mod tests {
         let con = doc_ghim(&d).len();
         std::fs::remove_dir_all(&d).unwrap();
         assert_eq!(con, 0, "bo ghim thi xoa file");
+    }
+
+    #[test]
+    fn bao_chu_vua_chep() {
+        let mut h = VecDeque::from([ThongBao { tieu_de: "Zalo".into(), ..Default::default() }]);
+        xep_bao(&mut h, "cũ");
+        xep_bao(&mut h, " dòng 1\r\n\tdòng 2 ");
+        assert_eq!(h.iter().map(|t| (t.tieu_de.as_str(), t.noi_dung.as_str())).collect::<Vec<_>>(), [(DA_CHEP, "dòng 1 dòng 2"), ("Zalo", "")], "chep lien tay thi chi bao lan cuoi");
     }
 
     #[test]
@@ -877,7 +924,7 @@ mod tests {
     fn ve_ra_anh() {
         let (v, mut a) = (Ve::mo().unwrap(), Tam::moi(900, 600).unwrap());
         let hien = |chinh: &str, luu, ghim| Hien { la: La::Clip(0), hinh: None, bieu: if luu { '\u{E8B9}' } else { '\u{E8D2}' }, chinh: chinh.into(), phu: "120 ký tự, 21:20".into(), chep: false, luu, ghim: Some(ghim) };
-        let hang = [hien("Số tài khoản và địa chỉ giao hàng hay phải gửi cho khách", false, true), hien("Ảnh 2560 × 1440", true, true), hien("Một đoạn chữ rất dài vừa chép từ trình duyệt để thử", false, false), hien("Ảnh 800 × 600", true, false)];
+        let hang = [hien("Số tài khoản và địa chỉ giao hàng hay phải gửi cho khách", false, true), hien("Ảnh 2560 × 1440", true, true), hien(&"Một đoạn chữ rất dài vừa chép từ trình duyệt để thử xem có gọn không. ".repeat(3), false, false), hien("Ảnh 800 × 600", true, false)];
         for (i, nen) in ["toi", "sang"].into_iter().enumerate() {
             let (nho, r) = (Tam::moi(RONG as i32, CAO as i32).unwrap(), RECT { left: 0, top: 0, right: RONG as i32, bottom: CAO as i32 });
             let mut k = Khung::moi(&v, CaiDat { nen: nen.into(), nhan: "#0078D4".into(), ..Default::default() }.bang(), (i == 1).then_some(Nut::Ghim(2)), None);
