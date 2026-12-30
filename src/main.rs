@@ -29,6 +29,7 @@ mod menu_start;
 mod ngoai_man;
 mod nhac;
 mod nhac_viec;
+mod nhom_start;
 mod o_go;
 mod phim;
 mod quay;
@@ -783,7 +784,7 @@ fn menu_app(h: HWND, i: usize) {
     match menu(h, &ds) {
         1 => ung_dung::mo_app(muc),
         2 => n.cua_so.into_iter().for_each(ung_dung::dong),
-        3 => _ = app(|a| a.sua_ghim(|ds| menu_start::doi_ghim(ds, muc, false))),
+        3 => _ = app(|a| a.sua_ghim(|ds| menu_start::doi_ghim(ds, muc))),
         k @ (4 | 5) => {
             if let Some(ke) = if k == 4 { trai } else { phai } {
                 app(|a| a.sua_ghim(|ds| ung_dung::doi_cho(ds, &muc, &ke)));

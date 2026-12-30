@@ -19,7 +19,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::HSTRING;
 
-use crate::cai_dat::BoCuc;
+use crate::cai_dat::{BoCuc, CaiDat, NhomStart};
+use crate::nhom_start::{self, DAU_NHOM, Dich};
 use crate::thanh::Nut as NutThanh;
 use crate::tim_file::{self, DA_THAY, KQ, KetQua};
 use crate::ung_dung::{self, HINH, Moc, Viec};
@@ -38,6 +39,10 @@ const O_CAO: f32 = 92.0;
 const TEP_CAO: f32 = 48.0;
 const DAU: f32 = 76.0;
 const DAY: f32 = CAO - 76.0;
+/// Hàng có nút quay lại và tên của nhóm đang mở.
+const DAU_NHOM_CAO: f32 = 48.0;
+/// Nhịp tự cuộn khi kéo icon tới mép trên hay mép dưới.
+const HEN_CUON: usize = 2;
 
 /// Tên và cách mở, theo thứ tự chữ cái.
 static APP: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
@@ -57,6 +62,9 @@ pub enum Nut {
     Chua(usize),
     OTim,
     XoaTim,
+    /// Trong nhóm: quay lại, và tên nhóm (bấm để đổi).
+    Ve,
+    Ten,
     CaiDat,
     /// Mở ba ô hẹn giờ tắt máy; đang hẹn thì là huỷ hẹn.
     Hen,
@@ -96,6 +104,26 @@ pub struct Start {
     /// Đang điền giờ hẹn.
     dien: Option<Dien>,
     hen: Option<HenTat>,
+    /// Nhóm đang mở, ghi bằng một app trong nhóm, và tên nhóm đang gõ dở.
+    nhom: Option<String>,
+    ten: Option<String>,
+    /// Tên nhóm đang mở, và app trong từng ô nhóm để vẽ hình nhỏ.
+    ten_nhom: String,
+    con: HashMap<String, Vec<String>>,
+    keo: Option<Keo>,
+}
+
+/// App hay nhóm đang được nắm; `dang` là chuột đã đi đủ xa để coi là kéo chứ không phải bấm.
+struct Keo {
+    ma: String,
+    ten: String,
+    tu: POINT,
+    /// Chỗ chuột trong menu.
+    cho: (f32, f32),
+    dang: bool,
+    /// Đã bấm Esc: nhả chuột ra thì không làm gì.
+    huy: bool,
+    dich: Option<Dich>,
 }
 
 /// Đang hẹn tắt máy. Tắt app là mất hẹn.
@@ -285,6 +313,54 @@ fn loc(ds: &[(String, String)], t: &str) -> Vec<(String, String)> {
     ra.into_iter().map(|x| x.1).collect()
 }
 
+/// Thả ở điểm này thì icon đi đâu. `nut` và `s.ds` là của lần vẽ gần nhất.
+fn cho_tha(nut: &[(O, Nut)], s: &Start, ma: &str, (x, y): (f32, f32)) -> Option<Dich> {
+    if !(0.0..RONG).contains(&x) || !(DAU..DAY).contains(&y) {
+        return None;
+    }
+    if s.nhom.is_some() && y < s.dinh() {
+        return Some(Dich::Ra);
+    }
+    if s.ghim == 0 {
+        return (y < DAU + 32.0).then_some(Dich::Truoc(None));
+    }
+    let ghim: Vec<_> = nut.iter().filter_map(|(r, n)| match n {
+        Nut::App(i) if *i < s.ghim => Some((r, *i)),
+        _ => None,
+    }).collect();
+    // Hai lề thì tính là ô sát lề.
+    let x = x.clamp(LE + 1.0, RONG - LE - 1.0);
+    let Some((r, i)) = ghim.iter().find(|(r, _)| (r.left..r.right).contains(&x) && (r.top..r.bottom).contains(&y)) else {
+        let (dau, cuoi) = (ghim.first()?.0, ghim.last()?.0);
+        // Khoảng trống sau icon cuối; trong nhóm thì cả phần trống bên dưới.
+        return (y >= dau.top && (y < cuoi.bottom || s.nhom.is_some())).then_some(Dich::Truoc(None));
+    };
+    let (o, phan) = (&s.ds[*i].1, (x - r.left) / (r.right - r.left));
+    if o == ma {
+        return None;
+    }
+    if s.nhom.is_none() && !ma.starts_with(DAU_NHOM) && (0.25..0.75).contains(&phan) {
+        return Some(Dich::Vao(o.clone()));
+    }
+    Some(Dich::Truoc(if phan < 0.5 { Some(o.clone()) } else { s.ds[..s.ghim].get(i + 1).map(|a| a.1.clone()) }))
+}
+
+/// Ô nhóm: tối đa bốn hình nhỏ.
+fn ve_nhom(k: &Khung<Nut>, r: O, app: &[String], can: &mut Vec<(String, String)>) {
+    k.v.dac(r, 8.0, k.m.nen2.pha(k.m.chu, 0.08));
+    k.v.vien(r, 8.0, 1.0, k.m.vien);
+    for (i, muc) in app.iter().take(4).enumerate() {
+        let r = o(r.left + 4.0 + (i % 2) as f32 * 15.0, r.top + 4.0 + (i / 2) as f32 * 15.0, 13.0, 13.0);
+        match HINH.lock().unwrap().get(&khoa(muc)) {
+            Some(a) => k.v.anh(a, r),
+            None => {
+                k.v.hinh('\u{ECAA}', r, 10.0, k.m.phu);
+                can.push((khoa(muc), muc.clone()));
+            }
+        }
+    }
+}
+
 /// Trả về khoá và nguồn của những hình chưa có.
 fn ve(k: &mut Khung<Nut>, b: BoCuc, s: &Start) -> Vec<(String, String)> {
     let (goc, bo) = if b == BoCuc::MotThanh { (14.0, 8.0) } else { (24.0, 22.0) };
@@ -316,9 +392,34 @@ fn ve(k: &mut Khung<Nut>, b: BoCuc, s: &Start) -> Vec<(String, String)> {
     k.vien_phim(Nut::OTim, r, bo);
 
     let mut can = Vec::new();
-    let (mut y, o_rong) = (DAU, (RONG - 2.0 * LE) / COT as f32);
+    let (mut y, o_rong) = (s.dinh(), (RONG - 2.0 * LE) / COT as f32);
     if s.ds.is_empty() && s.tim.is_empty() {
         k.v.chu("Đang tải…", o(LE, DAU, RONG - 2.0 * LE, 120.0), 14.0, Net::Thuong, Can::Giua, m.phu);
+    }
+    let dich = s.keo.as_ref().and_then(|k| k.dich.as_ref());
+    if s.nhom.is_some() {
+        let (ve, ten) = (o(LE, DAU, 44.0, 44.0), o(LE + 48.0, DAU, 360.0, 44.0));
+        k.bam(Nut::Ve, ve, bo);
+        k.v.hinh('\u{E76B}', ve, 14.0, m.chu);
+        if dich == Some(&Dich::Ra) {
+            k.v.vien(ve, bo, 2.0, m.nhan);
+        }
+        k.bam(Nut::Ten, ten, bo);
+        let chu = o(ten.left + 12.0, ten.top, 336.0, 44.0);
+        match &s.ten {
+            Some(t) => {
+                if s.nhay {
+                    k.con_tro(t, chu, 16.0);
+                }
+                if t.is_empty() {
+                    k.v.chu(nhom_start::TEN, o(chu.left + 5.0, chu.top, 300.0, 44.0), 16.0, Net::Thuong, Can::Trai, m.phu);
+                } else {
+                    k.v.chu_gon(t, chu, 16.0, Net::Thuong, false, m.chu);
+                }
+                k.v.vien(ten, bo, 1.5, m.nhan);
+            }
+            None => k.v.chu_gon(&s.ten_nhom, chu, 16.0, Net::Dam, false, m.chu),
+        }
     }
     for d in s.cac_dong().into_iter().skip(s.dau) {
         match d {
@@ -336,11 +437,24 @@ fn ve(k: &mut Khung<Nut>, b: BoCuc, s: &Start) -> Vec<(String, String)> {
                     k.bam(Nut::App(i), r, bo.min(12.0));
                     let (ten, muc) = &s.ds[i];
                     let anh = o(r.left + (o_rong - 36.0) / 2.0, y + 10.0, 36.0, 36.0);
-                    match HINH.lock().unwrap().get(&khoa(muc)) {
-                        Some(a) => k.v.anh(a, anh),
-                        None => {
-                            k.v.hinh('\u{ECAA}', anh, 22.0, m.phu);
-                            can.push((khoa(muc), muc.clone()));
+                    if let Some(app) = s.con.get(muc) {
+                        ve_nhom(k, anh, app, &mut can);
+                    } else {
+                        match HINH.lock().unwrap().get(&khoa(muc)) {
+                            Some(a) => k.v.anh(a, anh),
+                            None => {
+                                k.v.hinh('\u{ECAA}', anh, 22.0, m.phu);
+                                can.push((khoa(muc), muc.clone()));
+                            }
+                        }
+                    }
+                    if i < s.ghim {
+                        let vach = |x: f32| k.v.dac(o(x - 1.5, y + 8.0, 3.0, O_CAO - 24.0), 1.5, m.nhan);
+                        match dich {
+                            Some(Dich::Vao(d)) if d == muc => k.v.vien(r, bo.min(12.0), 2.0, m.nhan),
+                            Some(Dich::Truoc(Some(d))) if d == muc => vach(r.left),
+                            Some(Dich::Truoc(None)) if i + 1 == s.ghim => vach(r.right),
+                            _ => {}
                         }
                     }
                     let c = o(r.left + 5.0, y + 50.0, o_rong - 10.0, 34.0);
@@ -454,6 +568,21 @@ fn khoa(muc: &str) -> String {
 /// Câu tìm dài nhất bao nhiêu chữ.
 const DAI: usize = 40;
 
+/// Một phím chữ gõ vào ô tìm hay tên nhóm. Trả về false là chữ không đổi.
+fn go_chu(t: &mut String, c: Option<char>) -> bool {
+    match c {
+        Some('\u{8}') => _ = t.pop(),
+        // Ctrl+V.
+        Some('\u{16}') => match crate::kho::chu_de_dan() {
+            Some(d) => *t = noi_chu(std::mem::take(t), &d),
+            None => return false,
+        },
+        Some(c) if !c.is_control() && t.chars().count() < DAI => t.push(c),
+        _ => return false,
+    }
+    true
+}
+
 /// Nối chữ dán vào câu tìm: xuống dòng và tab thành khoảng trắng, quá dài thì cắt.
 fn noi_chu(t: String, dan: &str) -> String {
     let dan = dan.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -466,17 +595,42 @@ fn khoa_tep(duong: &str) -> String {
 
 impl Start {
     pub fn moi(h: HWND) -> Start {
-        Start { h, mo: false, dong_luc: Instant::now(), tim: String::new(), go: false, nhay: true, dau: 0, ds: Vec::new(), ghim: 0, goi_y: 0, tep: KetQua::default(), nut: Vec::new(), re: None, phim: None, hoi: None, dien: None, hen: None }
+        Start { h, mo: false, dong_luc: Instant::now(), tim: String::new(), go: false, nhay: true, dau: 0, ds: Vec::new(), ghim: 0, goi_y: 0, tep: KetQua::default(), nut: Vec::new(), re: None, phim: None, hoi: None, dien: None, hen: None, nhom: None, ten: None, ten_nhom: String::new(), con: HashMap::new(), keo: None }
     }
 
-    fn xep(&mut self, ghim: &Option<Vec<String>>) {
+    /// Mép trên của phần cuộn được.
+    fn dinh(&self) -> f32 {
+        if self.nhom.is_some() { DAU + DAU_NHOM_CAO } else { DAU }
+    }
+
+    fn xep(&mut self, c: &CaiDat) {
         let ds = APP.lock().unwrap();
         if self.tim.trim().is_empty() {
-            self.ds = ds_ghim(ghim.as_deref().unwrap_or_default(), &ds);
+            let cac_o = nhom_start::cac_o(c);
+            self.con.clear();
+            let nhom = self.nhom.as_ref().and_then(|m| nhom_start::nhom_cua(&cac_o, m));
+            if let Some(n) = nhom {
+                (self.ds, self.goi_y, self.ten_nhom) = (ds_ghim(&n.app, &ds), 0, n.ten.clone());
+                self.ghim = self.ds.len();
+                return;
+            }
+            (self.nhom, self.ten) = (None, None);
+            let ghim = ds_ghim(c.ghim_start.as_deref().unwrap_or_default(), &ds);
+            self.ds.clear();
+            for NhomStart { ten, app } in cac_o {
+                let hien = ds_ghim(&app, &ds);
+                if app.len() == 1 {
+                    self.ds.extend(hien);
+                } else if !hien.is_empty() {
+                    let ma = format!("{DAU_NHOM}{}", app[0]);
+                    self.con.insert(ma.clone(), hien.into_iter().map(|a| a.1).collect());
+                    self.ds.push((ten, ma));
+                }
+            }
             self.ghim = self.ds.len();
             let nay = unsafe { GetSystemTimeAsFileTime() };
             let nay = (nay.dwHighDateTime as u64) << 32 | nay.dwLowDateTime as u64;
-            let them = MOC.lock().unwrap().as_ref().map(|m| goi_y(&ds, &self.ds, m, nay)).unwrap_or_default();
+            let them = MOC.lock().unwrap().as_ref().map(|m| goi_y(&ds, &ghim, m, nay)).unwrap_or_default();
             self.goi_y = them.len();
             self.ds.extend(them);
             self.ds.extend(ds.iter().cloned());
@@ -488,12 +642,16 @@ impl Start {
     }
 
     fn cac_dong(&self) -> Vec<Dong> {
+        if self.nhom.is_some() {
+            return (0..self.ds.len()).step_by(COT).map(|i| Dong::App(i..(i + COT).min(self.ds.len()))).collect();
+        }
         cac_dong(self.ghim, self.goi_y, self.ds.len(), (!self.tim.trim().is_empty()).then_some(self.tep.ds.len()))
     }
 
-    fn tim_moi(&mut self, t: String, ghim: &Option<Vec<String>>) {
+    fn tim_moi(&mut self, t: String, c: &CaiDat) {
+        (self.nhom, self.ten) = (None, None);
         (self.tim, self.nhay, self.dau, self.re, self.phim, self.hoi, self.dien) = (t, true, 0, None, None, None, None);
-        self.xep(ghim);
+        self.xep(c);
         if self.tim.trim().is_empty() {
             self.tep = KetQua::default();
         } else {
@@ -509,7 +667,7 @@ impl App {
         }
         self.hen_goi_y(false);
         (self.start.mo, self.start.go) = (true, false);
-        self.start.tim_moi(String::new(), &self.c.ghim_start);
+        self.start.tim_moi(String::new(), &self.c);
         let h = self.start.h;
         let so = h.0 as isize;
         // Mỗi lần mở đọc lại, vì có thể vừa cài app mới; trong lúc đó hiện danh sách cũ.
@@ -547,6 +705,8 @@ impl App {
     }
 
     pub fn dong_start(&mut self) {
+        self.thoi_keo_start();
+        self.luu_ten_nhom();
         if std::mem::take(&mut self.start.mo) {
             (self.start.dong_luc, self.start.tep) = (Instant::now(), KetQua::default());
             // Hình của file thì nhiều và ít khi cần lại.
@@ -584,19 +744,130 @@ impl App {
         }
     }
 
+    /// Sửa các ô ghim rồi ghi lại. Nhóm đang mở thì vẫn mở, trừ khi nó vừa tan.
+    fn sua_o(&mut self, f: impl FnOnce(&mut Vec<NhomStart>)) {
+        let mut o = nhom_start::cac_o(&self.c);
+        let cu = self.start.nhom.as_ref().and_then(|m| nhom_start::nhom_cua(&o, m)).map(|n| n.app.clone()).unwrap_or_default();
+        f(&mut o);
+        self.start.nhom = cu.into_iter().find(|a| nhom_start::nhom_cua(&o, a).is_some());
+        self.doi(|c| nhom_start::ghi(c, o));
+        self.start.xep(&self.c);
+        self.ve_start();
+    }
+
+    fn mo_nhom(&mut self, ma: &str) {
+        let s = &mut self.start;
+        (s.nhom, s.dau, s.re, s.phim) = (Some(ma.trim_start_matches(DAU_NHOM).into()), 0, None, s.phim.map(|_| Nut::Ve));
+        s.xep(&self.c);
+        self.ve_start();
+    }
+
+    fn dong_nhom(&mut self) {
+        let s = &mut self.start;
+        (s.nhom, s.dau, s.re, s.phim) = (None, 0, None, s.phim.map(|_| Nut::App(0)));
+        s.xep(&self.c);
+        self.ve_start();
+    }
+
+    /// Tên mặc định thì để trống ô, khỏi phải xoá trước khi gõ.
+    fn sua_ten_nhom(&mut self) {
+        let s = &mut self.start;
+        (s.ten, s.nhay, s.phim) = (Some(if s.ten_nhom == nhom_start::TEN { String::new() } else { s.ten_nhom.clone() }), true, None);
+        self.ve_start();
+    }
+
+    fn luu_ten_nhom(&mut self) {
+        let (Some(t), Some(ma)) = (self.start.ten.take(), self.start.nhom.clone()) else { return };
+        let t = if t.trim().is_empty() { nhom_start::TEN } else { t.trim() };
+        self.sua_o(|o| {
+            if let Some(n) = o.iter_mut().find(|o| o.app.contains(&ma)) {
+                n.ten = t.into();
+            }
+        });
+    }
+
+    /// Bỏ lượt kéo đang dở.
+    fn thoi_keo_start(&mut self) {
+        let Some(k) = self.start.keo.take() else { return };
+        let _ = unsafe { ReleaseCapture() };
+        if k.dang {
+            unsafe {
+                let _ = ShowWindow(self.goi_y, SW_HIDE);
+                let _ = KillTimer(Some(self.start.h), HEN_CUON);
+            }
+            self.ve_start();
+        }
+    }
+
+    /// Chuột đang nắm một icon và vừa tới `p` trên màn hình, `cho` trong menu.
+    fn re_keo_start(&mut self, p: POINT, cho: (f32, f32)) {
+        let s = &mut self.start;
+        let Some(k) = &mut s.keo else { return };
+        k.cho = cho;
+        let xa = (8.0 * self.ti_le) as i32;
+        if k.huy || !k.dang && (p.x - k.tu.x).abs() < xa && (p.y - k.tu.y).abs() < xa {
+            return;
+        }
+        let vua = !std::mem::replace(&mut k.dang, true);
+        let (ma, ten) = (k.ma.clone(), k.ten.clone());
+        if vua {
+            (s.re, s.phim, s.hoi, s.dien) = (None, None, None, None);
+            unsafe { SetTimer(Some(s.h), HEN_CUON, 250, None) };
+        }
+        let dich = cho_tha(&s.nut, s, &ma, cho);
+        let da = ma.starts_with(DAU_NHOM) || self.c.ghim_start.iter().flatten().any(|m| m.eq_ignore_ascii_case(&ma));
+        let t = match &dich {
+            Some(Dich::Vao(d)) if d.starts_with(DAU_NHOM) => "Thả vào nhóm",
+            Some(Dich::Vao(_)) => "Thả để gom nhóm",
+            Some(Dich::Ra) => "Thả để đưa ra khỏi nhóm",
+            Some(Dich::Truoc(_)) if da => "Thả vào đây",
+            Some(Dich::Truoc(_)) => "Thả để ghim",
+            None => &ten,
+        };
+        let doi = s.keo.as_mut().is_some_and(|k| std::mem::replace(&mut k.dich, dich.clone()) != dich);
+        if vua || doi {
+            self.ve_start();
+        }
+        let hinh = HINH.lock().unwrap().get(&khoa(ma.trim_start_matches(DAU_NHOM))).cloned();
+        self.ve_nhan_keo(p, &hinh, t);
+    }
+
+    /// Kéo tới mép thì cuộn.
+    fn cuon_luc_keo(&mut self) {
+        let Some(k) = self.start.keo.as_ref().filter(|k| k.dang && !k.huy) else { return };
+        let (y, dinh) = (k.cho.1, self.start.dinh());
+        if (dinh - 24.0..dinh + 24.0).contains(&y) {
+            self.cuon_start(-1);
+        } else if (DAY - 24.0..CAO).contains(&y) {
+            self.cuon_start(1);
+        }
+    }
+
     fn cuon_start(&mut self, buoc: isize) {
         let s = &mut self.start;
         let tong = s.cac_dong().len();
+        let cu = s.dau;
         (s.dau, s.re) = (s.dau.saturating_add_signed(buoc).min(tong.saturating_sub(5)), None);
+        let keo = s.keo.as_ref().filter(|k| k.dang).map(|k| k.cho);
+        if keo.is_some() && s.dau == cu {
+            return;
+        }
         self.ve_start();
+        // Các ô vừa chạy đi dưới chuột, nên tính lại chỗ thả.
+        if let Some(cho) = keo {
+            self.re_keo_start(chuot(), cho);
+        }
     }
 
     fn bam_start(&mut self, n: Nut) {
         let (hoi, dien) = (self.start.hoi.take(), self.start.dien.take());
         match n {
             Nut::App(i) => {
-                if let Some((_, muc)) = self.start.ds.get(i) {
-                    ung_dung::mo_app(muc.clone());
+                if let Some((_, muc)) = self.start.ds.get(i).cloned() {
+                    if muc.starts_with(DAU_NHOM) {
+                        return self.mo_nhom(&muc);
+                    }
+                    ung_dung::mo_app(muc);
                 }
             }
             Nut::Tep(i) => {
@@ -612,11 +883,13 @@ impl App {
             Nut::OTim | Nut::XoaTim => {
                 self.start.go = true;
                 if n == Nut::XoaTim {
-                    self.start.tim_moi(String::new(), &self.c.ghim_start);
+                    self.start.tim_moi(String::new(), &self.c);
                 }
                 self.start.phim = None;
                 return self.ve_start();
             }
+            Nut::Ve => return self.dong_nhom(),
+            Nut::Ten => return self.sua_ten_nhom(),
             Nut::CaiDat => self.mo_cai_dat(),
             Nut::Hen if self.start.hen.is_none() => {
                 (self.start.dien, self.start.phim, self.start.nhay) = (Some(Dien::default()), None, true);
@@ -689,7 +962,23 @@ impl App {
     }
 
     fn go_start(&mut self, v: VIRTUAL_KEY) {
+        if let Some(k) = self.start.keo.as_mut().filter(|k| k.dang) {
+            if v == VK_ESCAPE {
+                (k.huy, k.dich) = (true, None);
+                let _ = unsafe { ShowWindow(self.goi_y, SW_HIDE) };
+                self.ve_start();
+            }
+            return;
+        }
         let s = &mut self.start;
+        if s.ten.is_some() {
+            match v {
+                VK_ESCAPE => s.ten = None,
+                VK_RETURN | VK_TAB => return self.luu_ten_nhom(),
+                _ => return,
+            }
+            return self.ve_start();
+        }
         if let Some(d) = &mut s.dien {
             let lui = v == VK_LEFT || v == VK_TAB && unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
             match v {
@@ -707,9 +996,10 @@ impl App {
                 return self.ve_start();
             }
             VK_ESCAPE if !s.tim.is_empty() => {
-                s.tim_moi(String::new(), &self.c.ghim_start);
+                s.tim_moi(String::new(), &self.c);
                 return self.ve_start();
             }
+            VK_ESCAPE if s.nhom.is_some() => return self.dong_nhom(),
             VK_ESCAPE => return self.dong_start(),
             VK_RETURN => {
                 // Kết quả của câu trước thì chưa mở vội, kẻo mở nhầm file.
@@ -752,14 +1042,18 @@ fn la_muc(n: Nut) -> bool {
     matches!(n, Nut::App(_) | Nut::Tep(_) | Nut::Chua(_))
 }
 
-/// Ghim thêm vào cuối, hay bỏ ghim; `dau` là đưa mục đang ghim lên đầu.
-pub fn doi_ghim(ds: &mut Vec<String>, muc: String, dau: bool) {
+/// Ghim thêm vào cuối, hay bỏ ghim.
+pub fn doi_ghim(ds: &mut Vec<String>, muc: String) {
     let co = ds.iter().position(|m| m.eq_ignore_ascii_case(&muc)).map(|i| ds.remove(i)).is_some();
-    if dau {
-        ds.insert(0, muc);
-    } else if !co {
+    if !co {
         ds.push(muc);
     }
+}
+
+fn chuot() -> POINT {
+    let mut p = POINT::default();
+    let _ = unsafe { GetCursorPos(&mut p) };
+    p
 }
 
 pub extern "system" fn tin_start(h: HWND, tin: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -779,7 +1073,7 @@ pub extern "system" fn tin_start(h: HWND, tin: u32, wp: WPARAM, lp: LPARAM) -> L
                 if a.c.ghim_start.is_none() && let Some(ds) = GHIM_WIN.lock().unwrap().take() {
                     a.doi(|c| c.ghim_start = Some(ds));
                 }
-                a.start.xep(&a.c.ghim_start);
+                a.start.xep(&a.c);
                 a.ve_start();
             });
         }
@@ -794,47 +1088,101 @@ pub extern "system" fn tin_start(h: HWND, tin: u32, wp: WPARAM, lp: LPARAM) -> L
             });
         }
         WM_RBUTTONUP => {
-            let Some((muc, da)) = app(|a| {
+            let Some((muc, da, dau, trai, phai, trong)) = app(|a| {
                 let Some(Nut::App(i)) = cho(a) else { return None };
-                let muc = a.start.ds.get(i)?.1.clone();
+                let s = &a.start;
+                let muc = s.ds.get(i)?.1.clone();
                 let da = a.c.ghim_start.iter().flatten().any(|m| m.eq_ignore_ascii_case(&muc));
-                Some((muc, da))
+                let ghim = &s.ds[..s.ghim];
+                let ma = |i: usize| ghim.get(i).map(|x| x.1.clone());
+                let trai = i.checked_sub(1).filter(|_| i < s.ghim).and_then(ma);
+                let phai = (i + 1 < s.ghim).then(|| ma(i + 2));
+                Some((muc, da, ma(0), trai, phai, s.nhom.is_some()))
             })
             .flatten() else {
                 return LRESULT(0);
             };
-            let mut ds = vec![(1, "Mở", false), (2, if da { "Bỏ ghim khỏi Start" } else { "Ghim vào Start" }, false)];
-            if da {
+            let nhom = muc.starts_with(DAU_NHOM);
+            let mut ds = vec![(1, "Mở", false)];
+            if nhom {
+                ds.extend([(8, "Đổi tên", false), (9, "Bỏ nhóm", false)]);
+            } else {
+                ds.push((2, if da { "Bỏ ghim khỏi Start" } else { "Ghim vào Start" }, false));
+            }
+            if da || nhom {
                 ds.push((3, "Đưa lên đầu", false));
             }
+            if trai.is_some() {
+                ds.push((5, "Sang trái", false));
+            }
+            if phai.is_some() {
+                ds.push((6, "Sang phải", false));
+            }
+            if trong {
+                ds.push((7, "Đưa ra khỏi nhóm", false));
+            }
             let tren_thanh = ung_dung::ghim_cua(&muc);
-            ds.push((4, if tren_thanh.is_some() { "Bỏ ghim khỏi taskbar" } else { "Ghim vào taskbar" }, false));
+            if !nhom {
+                ds.push((4, if tren_thanh.is_some() { "Bỏ ghim khỏi taskbar" } else { "Ghim vào taskbar" }, false));
+            }
             let chon = menu(h, &ds);
             app(|a| match chon {
                 0 => {}
+                1 if nhom => a.mo_nhom(&muc),
                 1 => {
                     ung_dung::mo_app(muc);
                     a.dong_start();
                 }
-                4 => a.sua_ghim(|ds| doi_ghim(ds, tren_thanh.unwrap_or(muc), false)),
+                4 => a.sua_ghim(|ds| doi_ghim(ds, tren_thanh.unwrap_or(muc))),
+                8 => {
+                    a.mo_nhom(&muc);
+                    a.sua_ten_nhom();
+                }
+                9 => a.sua_o(|o| nhom_start::tan(o, &muc)),
+                2 if da => a.sua_o(|o| nhom_start::bo(o, &muc)),
                 _ => {
-                    a.doi(|c| doi_ghim(c.ghim_start.get_or_insert_default(), muc, chon == 3));
-                    a.start.xep(&a.c.ghim_start);
-                    a.ve_start();
+                    let dich = match chon {
+                        3 => Dich::Truoc(dau),
+                        5 => Dich::Truoc(trai),
+                        6 => Dich::Truoc(phai.flatten()),
+                        7 => Dich::Ra,
+                        _ => Dich::Truoc(None),
+                    };
+                    let mo = a.start.nhom.clone();
+                    a.sua_o(|o| nhom_start::tha(o, mo.as_deref(), &muc, &dich));
                 }
             });
         }
+        WM_LBUTTONDOWN => {
+            app(|a| {
+                let n = cho(a);
+                if n != Some(Nut::Ten) {
+                    a.luu_ten_nhom();
+                }
+                let Some(Nut::App(i)) = n.filter(|_| a.start.tim.trim().is_empty()) else { return };
+                let Some((ten, ma)) = a.start.ds.get(i).cloned() else { return };
+                a.start.keo = Some(Keo { ma, ten, tu: chuot(), cho: diem(lp, a.ti_le), dang: false, huy: false, dich: None });
+                unsafe { SetCapture(h) };
+            });
+        }
+        // Cửa sổ khác giành mất chuột: coi như không kéo nữa.
+        WM_CAPTURECHANGED => _ = app(App::thoi_keo_start),
         WM_MOUSEMOVE => {
             theo_doi_chuot(h);
             app(|a| {
+                a.re_keo_start(chuot(), diem(lp, a.ti_le));
+                if a.start.keo.as_ref().is_some_and(|k| k.dang) {
+                    return;
+                }
                 let n = cho(a);
                 re(a, n)
             });
         }
         WM_MOUSELEAVE => _ = app(|a| re(a, None)),
+        WM_TIMER if wp.0 == HEN_CUON => _ = app(App::cuon_luc_keo),
         WM_TIMER => {
             app(|a| {
-                if a.start.go || a.start.dien.is_some() {
+                if a.start.go || a.start.ten.is_some() || a.start.dien.is_some() {
                     a.start.nhay = !a.start.nhay;
                     a.ve_start();
                 }
@@ -843,6 +1191,15 @@ pub extern "system" fn tin_start(h: HWND, tin: u32, wp: WPARAM, lp: LPARAM) -> L
         WM_MOUSEWHEEL => _ = app(|a| a.cuon_start(if (wp.0 >> 16) as i16 > 0 { -1 } else { 1 })),
         WM_LBUTTONUP => {
             app(|a| {
+                let keo = a.start.keo.as_ref().map(|k| (k.dang, k.ma.clone(), k.dich.clone()));
+                a.thoi_keo_start();
+                if let Some((true, ma, dich)) = keo {
+                    if let Some(dich) = dich {
+                        let mo = a.start.nhom.clone();
+                        a.sua_o(|o| nhom_start::tha(o, mo.as_deref(), &ma, &dich));
+                    }
+                    return;
+                }
                 (a.start.phim, a.start.nhay, a.start.go) = (None, true, false);
                 match cho(a) {
                     Some(n) => a.bam_start(n),
@@ -864,19 +1221,23 @@ pub extern "system" fn tin_start(h: HWND, tin: u32, wp: WPARAM, lp: LPARAM) -> L
                     a.start.nhay = true;
                     return a.ve_start();
                 }
+                if a.start.keo.as_ref().is_some_and(|k| k.dang) {
+                    return;
+                }
+                let c = char::from_u32(wp.0 as u32);
+                if let Some(t) = &mut a.start.ten {
+                    if go_chu(t, c) {
+                        a.start.nhay = true;
+                        a.ve_start();
+                    }
+                    return;
+                }
                 let mut t = a.start.tim.clone();
-                match char::from_u32(wp.0 as u32) {
-                    Some('\u{8}') => _ = t.pop(),
-                    // Ctrl+V.
-                    Some('\u{16}') => match crate::kho::chu_de_dan() {
-                        Some(d) => t = noi_chu(t, &d),
-                        None => return,
-                    },
-                    Some(c) if !c.is_control() && t.chars().count() < DAI => t.push(c),
-                    _ => return,
+                if !go_chu(&mut t, c) {
+                    return;
                 }
                 a.start.go = true;
-                a.start.tim_moi(t, &a.c.ghim_start);
+                a.start.tim_moi(t, &a.c);
                 a.ve_start();
             });
         }
@@ -954,10 +1315,9 @@ mod tests {
         assert_eq!(ds_ghim(&g, &d), d, "app da go thi an di");
         assert!(ghim_tu_json("hong", &d).is_none());
         let mut g: Vec<String> = ["a", "b"].map(Into::into).into();
-        doi_ghim(&mut g, "c".into(), false);
-        doi_ghim(&mut g, "C".into(), true);
-        doi_ghim(&mut g, "a".into(), false);
-        assert_eq!(g, ["C", "b"]);
+        doi_ghim(&mut g, "c".into());
+        doi_ghim(&mut g, "A".into());
+        assert_eq!(g, ["b", "c"]);
     }
 
     /// Đọc danh sách ghim thật của Windows: cargo test ghim_win_that -- --ignored --nocapture
@@ -981,6 +1341,15 @@ mod tests {
         for (i, (tim, go, re)) in [("", false, Some(Nut::OTim)), ("hợp đồng", true, Some(Nut::Chua(1)))].into_iter().enumerate() {
             let tep = tep_mau(if go { 9 } else { 0 }, tim);
             let s = Start { ds: app[..if go { 2 } else { 7 }].to_vec(), ghim: if go { 0 } else { 3 }, goi_y: if go { 0 } else { 2 }, tim: tim.into(), go, tep, hen: go.then(|| HenTat { luc: Instant::now(), gio: "23:45".into(), da_bao: false }), dien: dien.then(|| Dien { o: if go { ["1".into(), "30".into(), String::new()] } else { Default::default() }, dang: if go { 1 } else { 0 } }), ..Start::moi(HWND::default()) };
+            let s = match std::env::var("NHOM") {
+                Ok(_) => {
+                    let mut ds = app.clone();
+                    ds[1] = ("Văn phòng".into(), "nhom:x".into());
+                    let keo = Keo { ma: "Paint".into(), ten: "Paint".into(), tu: POINT::default(), cho: (0.0, 0.0), dang: true, huy: false, dich: Some(if go { Dich::Ra } else { Dich::Truoc(Some("nhom:x".into())) }) };
+                    Start { ds, ghim: if go { 7 } else { 3 }, goi_y: if go { 0 } else { 2 }, con: [("nhom:x".to_string(), vec!["a".into(), "b".into(), "c".into()])].into(), nhom: go.then(|| "x".into()), ten: go.then(|| "Văn ph".into()), keo: Some(keo), ..Start::moi(HWND::default()) }
+                }
+                Err(_) => s,
+            };
             let nho = crate::anh_chup::Tam::moi(RONG as i32, CAO as i32).unwrap();
             let r = RECT { left: 0, top: 0, right: RONG as i32, bottom: CAO as i32 };
             let mut k = Khung::moi(&v, CaiDat { nen: "toi".into(), nhan: "#0078D4".into(), ..Default::default() }.bang(), re, None);
@@ -997,6 +1366,14 @@ mod tests {
     #[test]
     fn nut_du_lon_va_khong_de_nhau() {
         let v = Ve::mo().unwrap();
+        let s = Start { ds: ds(&vec!["App có tên rất là dài dòng"; 80]), ghim: 80, nhom: Some("x".into()), ten_nhom: "Tên nhóm ".repeat(9), ..Start::moi(HWND::default()) };
+        let mut k = Khung::moi(&v, CaiDat::default().bang(), None, None);
+        ve(&mut k, BoCuc::BaCum, &s);
+        assert_eq!(k.nut.iter().filter(|n| matches!(n.1, Nut::App(_))).count(), 5 * COT);
+        for (i, (r, n)) in k.nut.iter().enumerate() {
+            let khac = |q: &O| r.right <= q.left || q.right <= r.left || r.bottom <= q.top || q.bottom <= r.top;
+            assert!(r.right - r.left >= 44.0 && r.bottom - r.top >= 44.0 && k.nut[i + 1..].iter().all(|(q, _)| khac(q)), "{n:?}");
+        }
         for (hoi, app, it_nhat, dien) in [(None, 80, 16, false), (Some(Nut::Tat), 80, 16, false), (None, 3, 3 + 2 * 7, false), (None, 80, 16, true)] {
             let s = Start { ds: ds(&vec!["App có tên rất là dài dòng"; app]), ghim: if app > 3 { 13 } else { 0 }, hoi, tim: "a".into(), tep: tep_mau(60, "a"), dien: dien.then(Dien::default), ..Start::moi(HWND::default()) };
             let mut k = Khung::moi(&v, CaiDat::default().bang(), None, None);
@@ -1008,6 +1385,33 @@ mod tests {
                 assert!(k.nut[i + 1..].iter().all(|(q, b)| khac(q) || matches!((n, b), (Nut::Chua(x), Nut::Tep(y)) if x == y)), "{n:?}");
             }
         }
+    }
+
+    #[test]
+    fn tha_vao_dau() {
+        let mut s = Start { ds: ds(&["a", "nhom:b", "c", "goi y", "khac"]), ghim: 3, goi_y: 1, ..Start::moi(HWND::default()) };
+        let v = Ve::mo().unwrap();
+        let ve_nut = |s: &Start| {
+            let mut k = Khung::moi(&v, CaiDat::default().bang(), None, None);
+            ve(&mut k, BoCuc::MotThanh, s);
+            k.nut
+        };
+        let nut = ve_nut(&s);
+        let rong = (RONG - 2.0 * LE) / COT as f32;
+        // Ô thứ mấy, chỗ nào trong ô (0 tới 1).
+        let tai = |o: f32, phan: f32| (LE + (o + phan) * rong, DAU + 50.0);
+        let truoc = |m: &str| Some(Dich::Truoc(Some(m.into())));
+        let t = |s: &Start, ma: &str, cho| cho_tha(&nut, s, ma, cho);
+        assert_eq!([t(&s, "c", tai(0.0, 0.1)), t(&s, "c", tai(0.0, 0.5)), t(&s, "c", tai(0.0, 0.9)), t(&s, "c", tai(1.0, 0.5))], [truoc("a"), Some(Dich::Vao("a".into())), truoc("nhom:b"), Some(Dich::Vao("nhom:b".into()))]);
+        assert_eq!([t(&s, "a", tai(2.0, 0.9)), t(&s, "a", tai(4.0, 0.5)), t(&s, "a", tai(0.0, 0.5))], [Some(Dich::Truoc(None)), Some(Dich::Truoc(None)), None]);
+        assert_eq!(t(&s, "nhom:b", tai(0.0, 0.45)), truoc("a"), "nhom khong long vao nhau");
+        assert_eq!([t(&s, "a", (LE + 5.0, DAU + 32.0 + O_CAO + 50.0)), t(&s, "a", (-9.0, DAU + 50.0)), t(&s, "a", (50.0, CAO - 20.0))], [None, None, None], "Goi y, ngoai menu, hang nut");
+        s.ghim = 0;
+        assert_eq!([t(&s, "khac", (50.0, DAU + 10.0)), t(&s, "khac", (50.0, DAU + 80.0))], [Some(Dich::Truoc(None)), None], "chua ghim gi");
+        let s = Start { ds: ds(&["a", "b"]), ghim: 2, nhom: Some("a".into()), ..Start::moi(HWND::default()) };
+        let nut = ve_nut(&s);
+        let t = |cho| cho_tha(&nut, &s, "b", cho);
+        assert_eq!([t((LE + 20.0, DAU + 20.0)), t((LE + rong * 0.45, s.dinh() + 40.0)), t((300.0, DAY - 40.0))], [Some(Dich::Ra), truoc("a"), Some(Dich::Truoc(None))]);
     }
 
     #[test]

@@ -137,11 +137,19 @@ pub struct CaiDat {
     pub video_noi: Option<[i32; 3]>,
     /// Những phần đã tắt. Ghi phần tắt chứ không ghi phần bật, để bản sau có phần mới thì nó tự hiện.
     pub an: Vec<Phan>,
+    /// Nhóm app trong menu Start. App trong nhóm vẫn nằm ở `ghim_start`, để bản cũ đọc file này vẫn đủ app ghim.
+    pub nhom_start: Vec<NhomStart>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct NhomStart {
+    pub ten: String,
+    pub app: Vec<String>,
 }
 
 impl Default for CaiDat {
     fn default() -> Self {
-        CaiDat { bo_cuc: BoCuc::MotThanh, nen: "tim".into(), nhan: HONG.chuoi(), noi: String::new(), che_taskbar: true, thong_bao: true, phim_chup: true, phim_may: true, nhiet: false, thay_win: false, tu_chay: false, tim_admin: false, menu_start: false, ghim_start: None, ghim_thanh: None, dang: Dang::VienThuoc, ranh: Cach::Hien, phong_to: Cach::Vach, toan_man: Cach::An, trai: Vec::new(), ai: PHAN_AI.to_vec(), vong_ai: None, khay_ngoai: Vec::new(), video_noi: None, an: Vec::new() }
+        CaiDat { bo_cuc: BoCuc::MotThanh, nen: "tim".into(), nhan: HONG.chuoi(), noi: String::new(), che_taskbar: true, thong_bao: true, phim_chup: true, phim_may: true, nhiet: false, thay_win: false, tu_chay: false, tim_admin: false, menu_start: false, ghim_start: None, ghim_thanh: None, dang: Dang::VienThuoc, ranh: Cach::Hien, phong_to: Cach::Vach, toan_man: Cach::An, trai: Vec::new(), ai: PHAN_AI.to_vec(), vong_ai: None, khay_ngoai: Vec::new(), video_noi: None, an: Vec::new(), nhom_start: Vec::new() }
     }
 }
 
@@ -257,7 +265,7 @@ mod tests {
 
     #[test]
     fn doc_ghi_va_gia_tri_la() {
-        let c = CaiDat { bo_cuc: BoCuc::BaCum, nen: "sang".into(), nhan: WIN.into(), noi: "Huế".into(), menu_start: true, ghim_start: Some(vec!["shell:AppsFolder\\a".into()]), ghim_thanh: Some(vec![r"C:\a.lnk".into()]), dang: Dang::Treo, ranh: Cach::Vach, phong_to: Cach::An, toan_man: Cach::Hien, che_taskbar: false, thong_bao: false, phim_chup: false, phim_may: false, nhiet: true, thay_win: true, tu_chay: true, tim_admin: true, trai: vec![Khoi::Cpu, Khoi::Ai], ai: vec![Phan::Antigravity, Phan::Codex, Phan::DeepSeek, Phan::Claude], vong_ai: None, khay_ngoai: vec!["zalo.exe|1".into()], video_noi: Some([-300, 900, 420]), an: vec![Phan::ThoiTiet, Phan::AmLich] };
+        let c = CaiDat { bo_cuc: BoCuc::BaCum, nen: "sang".into(), nhan: WIN.into(), noi: "Huế".into(), menu_start: true, ghim_start: Some(vec!["shell:AppsFolder\\a".into()]), ghim_thanh: Some(vec![r"C:\a.lnk".into()]), dang: Dang::Treo, ranh: Cach::Vach, phong_to: Cach::An, toan_man: Cach::Hien, che_taskbar: false, thong_bao: false, phim_chup: false, phim_may: false, nhiet: true, thay_win: true, tu_chay: true, tim_admin: true, trai: vec![Khoi::Cpu, Khoi::Ai], ai: vec![Phan::Antigravity, Phan::Codex, Phan::DeepSeek, Phan::Claude], vong_ai: None, khay_ngoai: vec!["zalo.exe|1".into()], video_noi: Some([-300, 900, 420]), an: vec![Phan::ThoiTiet, Phan::AmLich], nhom_start: vec![NhomStart { ten: "Văn phòng".into(), app: vec!["a".into(), "b".into()] }] };
         assert_eq!(toml::from_str::<CaiDat>(&toml::to_string(&c).unwrap()).unwrap(), c);
         assert_eq!(toml::from_str::<CaiDat>("bo_cuc = 'ba-cum'").unwrap(), CaiDat { bo_cuc: BoCuc::BaCum, ..Default::default() });
         let f = std::env::temp_dir().join("thanh-rieng-cai-dat-cu.toml");

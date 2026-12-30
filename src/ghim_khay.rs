@@ -88,13 +88,18 @@ impl App {
             None if da => "Thả để cất vào khay",
             None => "Kéo xuống thanh",
         };
+        self.ve_nhan_keo(p, &hinh, t);
+        true
+    }
+
+    /// Hình và lời nhắc đi theo chuột lúc đang kéo.
+    pub fn ve_nhan_keo(&mut self, p: POINT, hinh: &Option<Arc<Anh>>, t: &str) {
         let rong = thanh::rong_keo(&self.v, t);
         let co = |v: f32| (v * self.ti_le).ceil() as i32;
         let x = (p.x + co(8.0)).min(self.vung.right - co(rong));
         let r = RECT { left: x, top: p.y - co(52.0), right: x + co(rong), bottom: p.y - co(52.0) + co(44.0) };
-        let _ = self.v.len_cua_so(self.goi_y, r, self.ti_le, |v| thanh::ve_keo(&Khung::moi(v, self.c.bang(), None, None), &hinh, t, rong));
+        let _ = self.v.len_cua_so(self.goi_y, r, self.ti_le, |v| thanh::ve_keo(&Khung::moi(v, self.c.bang(), None, None), hinh, t, rong));
         let _ = unsafe { SetWindowPos(self.goi_y, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW) };
-        true
     }
 
     pub fn thoi_keo(&mut self) {
