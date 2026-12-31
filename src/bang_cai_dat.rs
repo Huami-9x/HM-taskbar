@@ -144,6 +144,7 @@ pub fn ve(k: &mut K, c: &CaiDat, trang: usize, loi: Option<&str>) {
     if let Some(t) = loi.or(ghi) {
         k.v.chu(t, o(33.0, 766.0, 658.0, 20.0), 14.0, if loi.is_some() { Net::Dam } else { Net::Thuong }, Can::Trai, if loi.is_some() { m.nhan } else { m.phu });
     }
+    k.v.chu(concat!("v", env!("CARGO_PKG_VERSION")), o(33.0, 786.0, 658.0, 18.0), 12.0, Net::Thuong, Can::Phai, m.phu);
 }
 
 fn giao_dien(k: &mut K, c: &CaiDat, bo: f32) {

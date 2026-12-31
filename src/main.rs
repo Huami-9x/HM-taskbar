@@ -133,6 +133,8 @@ const HEN_CHUP: usize = 2;
 /// Nhịp vẽ animation thu nhỏ cửa sổ về nút trên thanh.
 const NHIP_THU: usize = 3;
 const THU: Duration = Duration::from_millis(180);
+/// Dò để đóng lưới khay sau khi chuột phải mở menu của app (như taskbar Windows, lưới không tắt ngay).
+const GIU_KHAY: usize = 4;
 
 struct App {
     v: Ve,
@@ -169,6 +171,8 @@ struct App {
     icon: Vec<khay::Icon>,
     nut_khay: Vec<(O, usize)>,
     re_khay: Option<usize>,
+    /// Lưới khay vừa chuyển một cú chuột phải cho app, nên giữ lưới mở khi app giành foreground.
+    giu_khay: bool,
     /// Icon khay đã kéo ra thanh, kèm dấu nhận ra nó; và icon đang được kéo.
     ngoai: Vec<(String, khay::Icon)>,
     keo: Option<ghim_khay::Keo>,
@@ -1323,17 +1327,53 @@ extern "system" fn tin_bang_khay(h: HWND, tin: u32, wp: WPARAM, lp: LPARAM) -> L
                 let (x, y) = diem(lp, a.ti_le);
                 re(a, tim(&a.nut_khay, x, y))
             });
+            if tin == WM_RBUTTONUP {
+                _ = app(|a| a.giu_khay = a.icon_o(h, lp).is_some());
+            }
             bam_icon(h, tin, lp);
         }
         WM_MOUSELEAVE => _ = app(|a| re(a, None)),
         WM_KEYDOWN if wp.0 as u16 == VK_ESCAPE.0 => _ = unsafe { ShowWindow(h, SW_HIDE) },
         // Bấm ra ngoài thì đóng.
+        // Lưới đang giữ mở sau khi chuột phải: đóng khi người dùng bấm ra ngoài lưới.
+        // shortcut: dò nút chuột mỗi 120ms; nếu thấy trễ hay sót thì đổi sang hook chuột cấp thấp.
+        WM_TIMER if wp.0 == GIU_KHAY => {
+            if !unsafe { IsWindowVisible(h) }.as_bool() {
+                let _ = unsafe { KillTimer(Some(h), GIU_KHAY) };
+            } else {
+                let xuong = unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) < 0 || GetAsyncKeyState(VK_RBUTTON.0 as i32) < 0 };
+                let (mut p, mut r) = (POINT::default(), RECT::default());
+                unsafe {
+                    let _ = GetCursorPos(&mut p);
+                    let _ = GetWindowRect(h, &mut r);
+                }
+                if xuong && (p.x < r.left || p.x >= r.right || p.y < r.top || p.y >= r.bottom) {
+                    unsafe {
+                        let _ = KillTimer(Some(h), GIU_KHAY);
+                        let _ = ShowWindow(h, SW_HIDE);
+                    }
+                    app(|a| {
+                        a.re_khay = None;
+                        a.hen_goi_y(false);
+                    });
+                }
+            }
+        }
+        WM_ACTIVATE if wp.0 as u32 & 0xFFFF != WA_INACTIVE => {
+            let _ = unsafe { KillTimer(Some(h), GIU_KHAY) };
+            _ = app(|a| a.giu_khay = false);
+        }
         WM_ACTIVATE if wp.0 as u32 & 0xFFFF == WA_INACTIVE => {
-            let _ = unsafe { ShowWindow(h, SW_HIDE) };
-            roi_di(h, wp, lp, |a| {
-                a.re_khay = None;
-                a.hen_goi_y(false);
-            });
+            // Chuột phải vừa mở menu của app, app giành foreground: giữ lưới mở như taskbar Windows.
+            if app(|a| std::mem::take(&mut a.giu_khay)) == Some(true) {
+                let _ = unsafe { SetTimer(Some(h), GIU_KHAY, 120, None) };
+            } else {
+                let _ = unsafe { ShowWindow(h, SW_HIDE) };
+                roi_di(h, wp, lp, |a| {
+                    a.re_khay = None;
+                    a.hen_goi_y(false);
+                });
+            }
         }
         _ => return unsafe { DefWindowProcW(h, tin, wp, lp) },
     }
@@ -1556,6 +1596,7 @@ fn main() -> Result<()> {
             icon: Vec::new(),
             nut_khay: Vec::new(),
             re_khay: None,
+            giu_khay: false,
             ngoai: Vec::new(),
             keo: None,
             goi_y,
