@@ -24,6 +24,8 @@ pub struct Che {
     moc: HWINEVENTHOOK,
     khay: Option<Khay>,
     cho: Option<RECT>,
+    /// `iMinAnimate` trước khi app tắt animation thu nhỏ gốc, để trả lại lúc buông.
+    anim_cu: Option<i32>,
 }
 
 impl Che {
@@ -36,7 +38,7 @@ impl Che {
             return Err("Không mở được thanh-rieng-canh.exe nên chưa ẩn taskbar Windows".into());
         }
         taskbar::che().map_err(|e| format!("Chưa ẩn được taskbar Windows: {e}"))?;
-        let mut c = Che { thanh, windows: HWND::default(), moc: HWINEVENTHOOK::default(), khay: None, cho: None };
+        let mut c = Che { thanh, windows: HWND::default(), moc: HWINEVENTHOOK::default(), khay: None, cho: None, anim_cu: tat_anim_thu_nho() };
         c.giu();
         c.khay = Khay::mo(bao);
         Ok(c)
@@ -108,6 +110,26 @@ impl Drop for Che {
         self.khay = None;
         self.hoi(ABM_REMOVE, RECT::default());
         taskbar::tra();
+        if let Some(cu) = self.anim_cu.take().filter(|c| *c != 0) {
+            let mut ai = ANIMATIONINFO { cbSize: size_of::<ANIMATIONINFO>() as u32, iMinAnimate: cu };
+            let _ = unsafe { SystemParametersInfoW(SPI_SETANIMATION, size_of::<ANIMATIONINFO>() as u32, Some((&raw mut ai).cast()), SPIF_SENDCHANGE) };
+        }
+    }
+}
+
+/// Tắt animation thu nhỏ/phóng to gốc của Windows (app tự vẽ animation thu về icon, nên animation gốc
+/// bay về góc phải tắt). Chỉ đổi lúc chạy (không `SPIF_UPDATEINIFILE`), nên logoff/khởi động lại là tự về.
+/// Trả về `iMinAnimate` cũ để khôi phục; `None` nếu không đọc được.
+fn tat_anim_thu_nho() -> Option<i32> {
+    unsafe {
+        let mut ai = ANIMATIONINFO { cbSize: size_of::<ANIMATIONINFO>() as u32, iMinAnimate: 0 };
+        SystemParametersInfoW(SPI_GETANIMATION, size_of::<ANIMATIONINFO>() as u32, Some((&raw mut ai).cast()), Default::default()).ok()?;
+        let cu = ai.iMinAnimate;
+        if cu != 0 {
+            ai.iMinAnimate = 0;
+            let _ = SystemParametersInfoW(SPI_SETANIMATION, size_of::<ANIMATIONINFO>() as u32, Some((&raw mut ai).cast()), SPIF_SENDCHANGE);
+        }
+        Some(cu)
     }
 }
 

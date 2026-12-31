@@ -65,6 +65,7 @@ use windows::Win32::System::SystemInformation::GetSystemTimeAsFileTime;
 use windows::Win32::System::Time::FileTimeToSystemTime;
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
+use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
 use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, SetProcessDpiAwarenessContext};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -94,6 +95,7 @@ const LOP_THANH: PCWSTR = w!("ThanhRieng.Thanh");
 const LOP_CAI_DAT: PCWSTR = w!("ThanhRieng.CaiDat");
 const LOP_KHAY: PCWSTR = w!("ThanhRieng.Khay");
 const LOP_GOI_Y: PCWSTR = w!("ThanhRieng.GoiY");
+const LOP_THU: PCWSTR = w!("ThanhRieng.ThuNho");
 const LOP_VIEN: PCWSTR = w!("ThanhRieng.Vien");
 const LOP_PHU: PCWSTR = w!("ThanhRieng.Phu");
 const LOP_THANH_CHUP: PCWSTR = w!("ThanhRieng.ThanhChup");
@@ -128,6 +130,9 @@ static DANG_XIN: AtomicBool = AtomicBool::new(false);
 const HEN_GOI_Y: usize = 1;
 /// Chờ menu mờ hẳn rồi mới chụp.
 const HEN_CHUP: usize = 2;
+/// Nhịp vẽ animation thu nhỏ cửa sổ về nút trên thanh.
+const NHIP_THU: usize = 3;
+const THU: Duration = Duration::from_millis(180);
 
 struct App {
     v: Ve,
@@ -168,6 +173,11 @@ struct App {
     ngoai: Vec<(String, khay::Icon)>,
     keo: Option<ghim_khay::Keo>,
     goi_y: HWND,
+    /// Cửa sổ lớp phủ vẽ animation thu nhỏ; animation đang chạy (khung đầu, nút đích, lúc bắt đầu); và chỗ
+    /// mỗi cửa sổ app lần gần nhất còn mở, để biết thu nhỏ từ đâu (lúc nhận tin thì cửa sổ có thể đã iconic).
+    o_thu: HWND,
+    thu: Option<(RECT, RECT, Instant)>,
+    cho_cua: HashMap<isize, RECT>,
     vien: Vien,
     nhac: Sender<Lenh>,
     bang: Option<Bang>,
@@ -333,6 +343,11 @@ impl App {
     }
 
     fn moi_giay(&mut self) {
+        // Nhớ chỗ mỗi cửa sổ app đang mở, để lúc nó thu nhỏ còn biết vẽ animation bay đi từ đâu.
+        self.cho_cua = self.nhom.iter().flat_map(|n| n.cua_so.iter().copied()).filter_map(|c| {
+            let (w, mut r) = (HWND(c as *mut _), RECT::default());
+            (!unsafe { IsIconic(w) }.as_bool() && unsafe { GetWindowRect(w, &mut r) }.is_ok()).then_some((c, r))
+        }).collect();
         if let Some(c) = &mut self.che {
             c.moi_giay();
         }
@@ -526,6 +541,53 @@ impl App {
             *khay::NUT_KHAY.lock().unwrap() = r;
         }
         *khay::CHO.lock().unwrap() = self.icon_tren_thanh().iter().enumerate().filter_map(|(i, k)| Some((k.1.ma, self.cho_nut(Nut::Icon(i as u16))?))).collect();
+    }
+
+    /// Bắt đầu animation thu nhỏ cửa sổ `h` về nút của nó trên thanh. Bỏ qua cửa sổ không có nút ở đây.
+    fn bat_thu(&mut self, h: isize) {
+        let Some(i) = self.nhom.iter().position(|n| n.cua_so.contains(&h)) else { return };
+        let Some(den) = self.cho_nut(Nut::App(i as _)) else { return };
+        // Khi nhận tin thì cửa sổ có thể đã iconic (GetWindowRect trả toạ độ rác), nên ưu tiên chỗ đã nhớ.
+        let tu = self.cho_cua.get(&h).copied().or_else(|| {
+            let (w, mut r) = (HWND(h as *mut _), RECT::default());
+            (!unsafe { IsIconic(w) }.as_bool() && unsafe { GetWindowRect(w, &mut r) }.is_ok()).then_some(r)
+        });
+        let Some(tu) = tu else { return };
+        self.thu = Some((tu, den, Instant::now()));
+        unsafe {
+            let _ = ShowWindow(self.o_thu, SW_SHOWNOACTIVATE);
+            let _ = SetTimer(Some(self.thanh), NHIP_THU, 16, None);
+        }
+        self.ve_thu();
+    }
+
+    /// Vẽ một khung của animation thu nhỏ: khung bo góc màu nhấn, co dần từ cửa sổ về nút. Xong thì ẩn.
+    fn ve_thu(&mut self) {
+        let Some((tu, den, luc)) = self.thu else { return };
+        let phan = (luc.elapsed().as_secs_f32() / THU.as_secs_f32()).min(1.0);
+        if phan >= 1.0 {
+            self.thu = None;
+            unsafe {
+                let _ = KillTimer(Some(self.thanh), NHIP_THU);
+                let _ = ShowWindow(self.o_thu, SW_HIDE);
+            }
+            return;
+        }
+        let e = 1.0 - (1.0 - phan) * (1.0 - phan); // chậm dần về cuối
+        let pha = |a: i32, b: i32| a + ((b - a) as f32 * e).round() as i32;
+        let r = RECT { left: pha(tu.left, den.left), top: pha(tu.top, den.top), right: pha(tu.right, den.right), bottom: pha(tu.bottom, den.bottom) };
+        if r.right <= r.left || r.bottom <= r.top {
+            return;
+        }
+        let nhan = self.c.bang().nhan;
+        let (w, cao) = ((r.right - r.left) as f32 / self.ti_le, (r.bottom - r.top) as f32 / self.ti_le);
+        let bo = 8.0f32.min(w / 2.0).min(cao / 2.0);
+        let xong = self.v.len_cua_so(self.o_thu, r, self.ti_le, |v| {
+            v.trong_khung_bo(O { left: 0.0, top: 0.0, right: w, bottom: cao }, bo, 1.0 - phan * 0.7, || {
+                v.dac(O { left: 0.0, top: 0.0, right: w, bottom: cao }, bo, nhan)
+            });
+        });
+        self.bo_ve_hong(xong);
     }
 
     fn ve_cai_dat(&mut self) {
@@ -1122,6 +1184,7 @@ extern "system" fn tin_thanh(h: HWND, tin: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             let _ = unsafe { KillTimer(Some(h), HEN_CHUP) };
             app(App::mo_chup);
         }
+        WM_TIMER if wp.0 == NHIP_THU => _ = app(App::ve_thu),
         WM_TIMER => _ = app(App::hien_goi_y),
         WM_MOUSEWHEEL => {
             // Tin này mang toạ độ màn hình.
@@ -1320,6 +1383,13 @@ extern "system" fn tin_goi_y(h: HWND, tin: u32, wp: WPARAM, lp: LPARAM) -> LRESU
     unsafe { DefWindowProcW(h, tin, wp, lp) }
 }
 
+/// Một cửa sổ bất kỳ bắt đầu thu nhỏ: tự vẽ animation bay về nút của nó trên thanh.
+extern "system" fn moc_thu_nho(_: HWINEVENTHOOK, su: u32, h: HWND, vat: i32, con: i32, _: u32, _: u32) {
+    if su == EVENT_SYSTEM_MINIMIZESTART && vat == OBJID_WINDOW.0 && con == 0 {
+        let _ = app(|a| a.bat_thu(h.0 as isize));
+    }
+}
+
 fn dung(h: HWND, n: Chon) {
     match n {
         Chon::Dong => _ = unsafe { ShowWindow(h, SW_HIDE) },
@@ -1433,6 +1503,7 @@ fn main() -> Result<()> {
         let cai_dat = tao(LOP_CAI_DAT, w!("Cài đặt HM-taskbar"), Some(tin_cai_dat), WS_EX_APPWINDOW)?;
         let bang_khay = tao(LOP_KHAY, w!("Icon trong khay"), Some(tin_bang_khay), WS_EX_TOPMOST | WS_EX_TOOLWINDOW)?;
         let goi_y = tao(LOP_GOI_Y, w!(""), Some(tin_goi_y), WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT)?;
+        let o_thu = tao(LOP_THU, w!(""), Some(tin_goi_y), WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT)?;
 
         let o_vien = tao(LOP_VIEN, w!("Viên thuốc"), Some(tin_vien), WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)?;
 
@@ -1488,6 +1559,9 @@ fn main() -> Result<()> {
             ngoai: Vec::new(),
             keo: None,
             goi_y,
+            o_thu,
+            thu: None,
+            cho_cua: HashMap::new(),
             vien: Vien::moi(o_vien),
             nhac: nhac::chay(bao),
             bang: None,
@@ -1521,6 +1595,8 @@ fn main() -> Result<()> {
         APP.set(Some(a));
         let _ = ShowWindow(thanh, SW_SHOWNOACTIVATE);
         let _ = RegisterShellHookWindow(thanh);
+        // Nghe mọi cửa sổ bắt đầu thu nhỏ, để tự vẽ animation bay về nút (animation gốc đã tắt ở che.rs).
+        let _ = SetWinEventHook(EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZESTART, None, Some(moc_thu_nho), 0, 0, WINEVENT_OUTOFCONTEXT);
         may::chay(bao);
         lich_su::chay();
 
