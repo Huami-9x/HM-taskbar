@@ -13,9 +13,11 @@ use crate::thanh::{self, Nut};
 use crate::ve::{Khung, tim};
 use crate::{App, app, diem};
 
-/// Icon đang được nắm; `dang` là chuột đã đi đủ xa để coi là kéo chứ không phải bấm.
+/// Icon hay nút app đang được nắm; `dang` là chuột đã đi đủ xa để coi là kéo chứ không phải bấm.
 pub struct Keo {
-    icon: Icon,
+    /// Icon khay đang kéo; `None` là đang kéo một nút app đã ghim (đổi chỗ trong `ghim_thanh`).
+    icon: Option<Icon>,
+    hinh: Option<Arc<Anh>>,
     khoa: String,
     tu: POINT,
     dang: bool,
@@ -50,6 +52,17 @@ impl App {
         }
     }
 
+    /// Nút app đã ghim nằm dưới chuột trên thanh: `(muc, hình)` để kéo đổi chỗ.
+    pub fn app_ghim_o(&self, h: HWND, lp: LPARAM) -> Option<(String, Option<Arc<Anh>>)> {
+        if h != self.thanh {
+            return None;
+        }
+        let (x, y) = diem(lp, self.ti_le);
+        let Nut::App(i) = tim(&self.nut, x, y)? else { return None };
+        let n = self.nhom.get(i as usize).filter(|n| n.ghim)?;
+        Some((n.muc.clone(), self.d.app.get(i as usize).and_then(|a| a.hinh.clone())))
+    }
+
     /// Những icon thật sự có chỗ trên thanh.
     pub fn icon_tren_thanh(&self) -> &[(String, Icon)] {
         &self.ngoai[..self.nut.iter().filter(|n| matches!(n.1, Nut::Icon(_))).count().min(self.ngoai.len())]
@@ -69,6 +82,18 @@ impl App {
         Some(sau.filter(|k| k.1 != khoa).min().map(|k| k.1.clone()))
     }
 
+    /// Thả nút app đã ghim ở đây thì nằm trước app ghim nào; `None` là cuối danh sách ghim.
+    fn cho_tha_app(&self, p: POINT, khoa: &str) -> Option<String> {
+        let x = (p.x - self.vung.left) as f32 / self.ti_le;
+        self.nut.iter().find_map(|(r, n)| match n {
+            Nut::App(i) if x < (r.left + r.right) / 2.0 => {
+                let g = self.nhom.get(*i as usize)?;
+                (g.ghim && g.muc != khoa).then(|| g.muc.clone())
+            }
+            _ => None,
+        })
+    }
+
     /// Chuột đang nắm một icon và vừa tới `p`.
     fn re_keo(&mut self, p: POINT) -> bool {
         let Some(k) = &mut self.keo else { return false };
@@ -77,9 +102,17 @@ impl App {
             return true;
         }
         let vua = !std::mem::replace(&mut k.dang, true);
-        let (hinh, khoa) = (k.icon.hinh.clone(), k.khoa.clone());
+        let (hinh, khoa, la_app) = (k.hinh.clone(), k.khoa.clone(), k.icon.is_none());
         if vua {
             self.hen_goi_y(false);
+        }
+        if la_app {
+            // Nút app đã ghim: cho chính icon bay theo con trỏ bằng cách vẽ lại thanh.
+            let i = self.nhom.iter().position(|n| n.muc == khoa);
+            let x = (p.x - self.vung.left) as f32 / self.ti_le;
+            self.keo_ve = i.map(|i| (i, x));
+            self.ve_thanh();
+            return true;
         }
         let da = self.c.khay_ngoai.contains(&khoa);
         let t = match self.cho_tha(p, &khoa) {
@@ -105,6 +138,9 @@ impl App {
     pub fn thoi_keo(&mut self) {
         if self.keo.take().is_some_and(|k| k.dang) {
             let _ = unsafe { ShowWindow(self.goi_y, SW_HIDE) };
+            if self.keo_ve.take().is_some() {
+                self.ve_thanh();
+            }
         }
     }
 
@@ -112,6 +148,14 @@ impl App {
         let _ = unsafe { ShowWindow(self.goi_y, SW_HIDE) };
         // Lúc kéo thì cửa sổ không được báo chuột đã rời nút, mà các nút sắp đổi chỗ.
         (self.re, self.re_khay) = (None, None);
+        if k.icon.is_none() {
+            // Nút app đã ghim: đổi thứ tự trong danh sách ghim; thôi bay theo, vẽ lại thanh.
+            self.keo_ve = None;
+            let truoc = self.cho_tha_app(p, &k.khoa);
+            self.sua_ghim(|ds| xep(ds, &k.khoa, truoc.as_deref()));
+            self.ve_thanh();
+            return;
+        }
         let cho = self.cho_tha(p, &k.khoa);
         self.doi(|c| match cho {
             Some(truoc) => xep(&mut c.khay_ngoai, &k.khoa, truoc.as_deref()),
@@ -129,8 +173,14 @@ pub fn chuot(h: HWND, tin: u32, lp: LPARAM) -> bool {
     let _ = unsafe { GetCursorPos(&mut p) };
     match tin {
         WM_LBUTTONDOWN => app(|a| {
-            let Some(icon) = a.icon_o(h, lp) else { return false };
-            a.keo = Some(Keo { khoa: icon.khoa(), icon, tu: p, dang: false });
+            let keo = if let Some(icon) = a.icon_o(h, lp) {
+                Keo { hinh: icon.hinh.clone(), khoa: icon.khoa(), icon: Some(icon), tu: p, dang: false }
+            } else if let Some((muc, hinh)) = a.app_ghim_o(h, lp) {
+                Keo { icon: None, hinh, khoa: muc, tu: p, dang: false }
+            } else {
+                return false;
+            };
+            a.keo = Some(keo);
             unsafe { SetCapture(h) };
             true
         }) == Some(true),
@@ -140,14 +190,18 @@ pub fn chuot(h: HWND, tin: u32, lp: LPARAM) -> bool {
             let _ = unsafe { ReleaseCapture() };
             if k.dang {
                 app(|a| a.tha(k, p));
-            } else {
+                true
+            } else if let Some(icon) = k.icon {
                 app(|a| a.hen_goi_y(false));
                 // Tới giờ mới chắc là bấm chứ không phải kéo, nên giờ mới báo cho app của icon.
                 for t in [WM_LBUTTONDOWN, WM_LBUTTONUP] {
-                    khay::bam(k.icon.ma, t, p.x, p.y);
+                    khay::bam(icon.ma, t, p.x, p.y);
                 }
+                true
+            } else {
+                // Nút app chỉ bấm chứ không kéo: để thanh xử lý bấm (mở/chuyển cửa sổ) như thường.
+                false
             }
-            true
         }
         // Cửa sổ khác giành mất chuột: coi như không kéo nữa.
         WM_CAPTURECHANGED => {

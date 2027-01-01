@@ -122,7 +122,7 @@ type K<'a> = Khung<'a, Nut>;
 
 /// Vẽ cả thanh, trả về chỗ ba nhóm trái, giữa, phải chiếm theo chiều ngang.
 /// Chật thì bớt tốc độ mạng, GPU, hạn mức AI, CPU rồi mới bớt biểu tượng app.
-pub fn ve(k: &mut K, b: BoCuc, rong: f32, d: &DuLieu) -> [(f32, f32); 3] {
+pub fn ve(k: &mut K, b: BoCuc, rong: f32, d: &DuLieu, keo: Option<(usize, f32)>) -> [(f32, f32); 3] {
     // `du` là khoảng hở sau khối số cuối cùng mà bố cục này không cần chừa.
     let (y, bo, nua, du) = match b {
         BoCuc::MotThanh => (5.0, 8.0, rong / 2.0 - 18.0 - 12.0, 0.0),
@@ -133,7 +133,7 @@ pub fn ve(k: &mut K, b: BoCuc, rong: f32, d: &DuLieu) -> [(f32, f32); 3] {
         // Màn hình quá hẹp: bớt nút về desktop, vẫn còn phím Win+D.
         let mut d = d.clone();
         d.an.push(Phan::Desktop);
-        return ve(k, b, rong, &d);
+        return ve(k, b, rong, &d, keo);
     }
     // Màn hình hẹp thì bớt icon khay đã kéo ra; phần bớt vẫn xem được trong khay.
     let khay = (0..=d.icon.len()).rev().find(|n| rong_nut(d, *n) + rong_gio + 17.0 + rong_giua(0, d) / 2.0 <= nua).unwrap_or(0);
@@ -163,7 +163,7 @@ pub fn ve(k: &mut K, b: BoCuc, rong: f32, d: &DuLieu) -> [(f32, f32); 3] {
             k.v.dac(r, 14.0, k.m.nen);
             k.v.vien(r, 14.0, 1.0, k.m.vien);
             let trai = ben_trai(k, 18.0);
-            let giua = nut_giua(k, rong / 2.0, y, bo, d, n);
+            let giua = nut_giua(k, rong / 2.0, y, bo, d, n, keo);
             let rn = rong_nhac(d, giua.0 - 12.0 - trai);
             nhac(k, trai, y, bo, rn, d, co_truoc);
             let mut x = gio(k, rong - 18.0, y, bo, d);
@@ -183,7 +183,7 @@ pub fn ve(k: &mut K, b: BoCuc, rong: f32, d: &DuLieu) -> [(f32, f32); 3] {
             let x = ben_trai(k, 30.0);
             nhac(k, x, y, bo, rn, d, co_truoc);
             nen_cum(k, dau_giua, rg);
-            nut_giua(k, rong / 2.0, y, bo, d, n);
+            nut_giua(k, rong / 2.0, y, bo, d, n, keo);
             let ke_co = so_phai > 0.0 && phai > 0.0;
             // Không còn gì để vẽ thì vẫn chừa một ô trống, để có chỗ bấm chuột phải mở Cài đặt.
             let trong = if trai + rg + so_phai + phai == 0.0 { 44.0 } else { 0.0 };
@@ -458,7 +458,7 @@ fn nhac(k: &mut K, x: f32, y: f32, bo: f32, rong: f32, d: &DuLieu, co_truoc: boo
 }
 
 /// Start, Tìm rồi `n` biểu tượng app.
-fn nut_giua(k: &mut K, tam: f32, y: f32, bo: f32, d: &DuLieu, n: usize) -> (f32, f32) {
+fn nut_giua(k: &mut K, tam: f32, y: f32, bo: f32, d: &DuLieu, n: usize, keo: Option<(usize, f32)>) -> (f32, f32) {
     let rong = rong_giua(n, d);
     let x = (tam - rong / 2.0).round();
     let mut p = x;
@@ -476,24 +476,38 @@ fn nut_giua(k: &mut K, tam: f32, y: f32, bo: f32, d: &DuLieu, n: usize) -> (f32,
     }
     for (i, a) in d.app[..n].iter().enumerate() {
         let r = o(p, y, 44.0, 44.0);
-        if a.goi || a.dang {
-            k.v.dac(r, bo, k.m.nen2);
-        }
         k.bam(Nut::App(i as u16), r, bo);
-        match &a.hinh {
-            Some(h) => k.v.anh(h, o(p + 6.0, y + 5.0, 32.0, 32.0)),
-            None => k.v.hinh('\u{ECAA}', o(p, y - 1.0, 44.0, 44.0), 24.0, k.m.phu),
-        }
-        // Vạch dưới: ngắn là đang mở, dài vừa là đang dùng, dài hết là đang gọi.
-        let (dai, m) = if a.goi { (32.0, k.m.nhan) } else if a.dang { (18.0, k.m.nhan) } else { (6.0, k.m.phu) };
-        if a.mo {
-            k.v.dac(o(p + 22.0 - dai / 2.0, y + 40.0, dai, 3.0), 1.5, m);
+        // Icon đang kéo: chừa ô trống, lát vẽ nó bay theo con trỏ.
+        if keo.is_none_or(|(ki, _)| ki != i) {
+            if a.goi || a.dang {
+                k.v.dac(r, bo, k.m.nen2);
+            }
+            match &a.hinh {
+                Some(h) => k.v.anh(h, o(p + 6.0, y + 5.0, 32.0, 32.0)),
+                None => k.v.hinh('\u{ECAA}', o(p, y - 1.0, 44.0, 44.0), 24.0, k.m.phu),
+            }
+            // Vạch dưới: ngắn là đang mở, dài vừa là đang dùng, dài hết là đang gọi.
+            let (dai, m) = if a.goi { (32.0, k.m.nhan) } else if a.dang { (18.0, k.m.nhan) } else { (6.0, k.m.phu) };
+            if a.mo {
+                k.v.dac(o(p + 22.0 - dai / 2.0, y + 40.0, dai, 3.0), 1.5, m);
+            }
         }
         p += 48.0;
     }
     if n < d.app.len() {
         k.bam(Nut::Them, o(p, y, 44.0, 44.0), bo);
         k.v.hinh('\u{E712}', o(p, y, 44.0, 44.0), 18.0, k.m.chu);
+    }
+    // Icon đang kéo bay theo con trỏ, nhấc lên và nổi trên các icon khác.
+    if let Some((ki, kx)) = keo {
+        if let Some(a) = d.app.get(ki) {
+            let fx = (kx - 22.0).clamp(x, x + rong - 44.0);
+            k.v.dac(o(fx, y - 4.0, 44.0, 44.0), bo, k.m.nen2);
+            match &a.hinh {
+                Some(h) => k.v.anh(h, o(fx + 6.0, y + 1.0, 32.0, 32.0)),
+                None => k.v.hinh('\u{ECAA}', o(fx, y - 5.0, 44.0, 44.0), 24.0, k.m.phu),
+            }
+        }
     }
     (x, x + rong)
 }
@@ -815,7 +829,7 @@ mod tests {
                 let mut d = DuLieu { app: app.clone(), an, ..day_du() };
                 d.ai.truncate(ai);
                 let mut k = Khung::moi(&v, CaiDat::default().bang(), None, None);
-                let r = ve(&mut k, b, 3000.0, &d);
+                let r = ve(&mut k, b, 3000.0, &d, None);
                 assert!(r[0].1 < r[1].0 && r[1].1 < r[2].0 && r[2].1 <= 3000.0, "{b:?} {:?}: {r:?}", d.an);
                 for (i, (a, x)) in k.nut.iter().enumerate() {
                     assert!(a.left >= 16.0 && a.right <= 2984.0 && a.right - a.left >= 44.0, "{b:?} {:?} {x:?}", d.an);
@@ -853,10 +867,10 @@ mod tests {
             assert_eq!(do_thu(phan.to_vec(), 0).1.len(), 5, "chi con nut app");
             // Màn hình hẹp, bên phải trống, app thật nhiều: nhóm giữa không được lấn sang thời tiết.
             let mut k = Khung::moi(&v, CaiDat::default().bang(), None, None);
-            let r = ve(&mut k, b, 1366.0, &DuLieu { app: vec![AppHien::default(); 24], ai: Vec::new(), an: phan[4..].to_vec(), ..day_du() });
+            let r = ve(&mut k, b, 1366.0, &DuLieu { app: vec![AppHien::default(); 24], ai: Vec::new(), an: phan[4..].to_vec(), ..day_du() }, None);
             assert!(r[0].1 < r[1].0 && k.nut.iter().any(|n| n.1 == Nut::Them), "{b:?} {r:?}");
             let mut k = Khung::moi(&v, CaiDat::default().bang(), None, None);
-            let r = ve(&mut k, b, 2560.0, &DuLieu { app: Vec::new(), ai: Vec::new(), an: phan.to_vec(), ..day_du() });
+            let r = ve(&mut k, b, 2560.0, &DuLieu { app: Vec::new(), ai: Vec::new(), an: phan.to_vec(), ..day_du() }, None);
             assert!(k.nut.is_empty() && (b == BoCuc::MotThanh || r[2].1 - r[2].0 >= 72.0), "con cho bam chuot phai: {r:?}");
         }
     }
@@ -872,7 +886,7 @@ mod tests {
                     for (app, icon, nhac) in [(5, 3, true), (13, 0, false), (30, 13, true)] {
                         let d = DuLieu { trai: trai.clone(), app: vec![AppHien::default(); app], icon: vec![None; icon], nhac: day_du().nhac.filter(|_| nhac), an: if tat_troi { vec![Phan::ThoiTiet] } else { Vec::new() }, ..day_du() };
                         let mut k = Khung::moi(&v, CaiDat::default().bang(), None, None);
-                        let r = ve(&mut k, b, rong, &d);
+                        let r = ve(&mut k, b, rong, &d, None);
                         assert!(r[0].0 >= 16.0 && r[0].1 < r[1].0 && r[1].1 < r[2].0 && r[2].1 <= rong, "{b:?} {rong} {trai:?} {app} {icon}: {r:?}");
                         for (i, (a, x)) in k.nut.iter().enumerate() {
                             assert!(r.iter().any(|c| a.left >= c.0 && a.right <= c.1), "{b:?} {rong} {trai:?}: {x:?} nam ngoai nhom");
@@ -932,8 +946,8 @@ mod tests {
             let app = hinh.iter().take(so).enumerate().map(|(i, h)| AppHien { hinh: Some(h.clone()), mo: i % 3 == 0, dang: i == 3, ..Default::default() }).collect();
             let d = DuLieu { app, nhiet: Some([45, 82, 95][i]), gpu: Some(Gpu { dung: 50, vram: 50, nhiet: Some([60, 78, 88][i]) }), nhac: day_du().nhac.filter(|_| i == 0), trai: [vec![Khoi::Cpu, Khoi::Gpu], Vec::new(), KHOI.to_vec()][i].clone(), icon: hinh.iter().take(i * 3).cloned().map(Some).collect(), ai: [("Claude", [92, 48, 0][i]), ("Codex", [25, 70, 10][i])].map(cot_thanh).map(|c| (c.0, c.1, c.2, i == 0 && c.0 == "Claude")).to_vec(), ..day_du() };
             let y = i as i32 * 64;
-            anh(&mut t, 0, y, 2560, 60, &|| _ = ve(&mut Khung::moi(&v, mau, None, None), BoCuc::MotThanh, 2560.0, &d));
-            anh(&mut t, 0, y + 500, 2560, 64, &|| _ = ve(&mut Khung::moi(&v, mau, None, None), BoCuc::BaCum, 2560.0, &d));
+            anh(&mut t, 0, y, 2560, 60, &|| _ = ve(&mut Khung::moi(&v, mau, None, None), BoCuc::MotThanh, 2560.0, &d, None));
+            anh(&mut t, 0, y + 500, 2560, 64, &|| _ = ve(&mut Khung::moi(&v, mau, None, None), BoCuc::BaCum, 2560.0, &d, None));
         }
         let nay = 1_798_426_800;
         let u = |ten: &str, dung, lam_moi| Muc { ten: ten.into(), dung, lam_moi };
@@ -960,7 +974,7 @@ mod tests {
                 let app = |n| vec![AppHien { mo: true, goi: true, ..Default::default() }; n];
                 for d in [day_du(), DuLieu { app: app(13), ..day_du() }, DuLieu { app: app(60), ..day_du() }, DuLieu { cpu: None, gpu: None, troi: None, co_noi: false, khay: false, app: app(5), nhac: None, ai: Vec::new(), ..day_du() }] {
                     let mut k = Khung::moi(&v, CaiDat::default().bang(), None, None);
-                    let [t, g, p] = ve(&mut k, b, rong, &d);
+                    let [t, g, p] = ve(&mut k, b, rong, &d, None);
                     let nut_app = k.nut.iter().filter(|n| matches!(n.1, Nut::App(_))).count();
                     assert_eq!(nut_app < d.app.len(), k.nut.iter().any(|n| n.1 == Nut::Them), "thieu cho thi phai co nut them");
                     assert!(rong < 2000.0 || nut_app >= d.app.len().min(13), "{b:?} {rong}: chi hien {nut_app} app");

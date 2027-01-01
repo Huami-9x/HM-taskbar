@@ -146,6 +146,8 @@ struct App {
     ti_le: f32,
     ti_le_cd: f32,
     nut: Vec<(O, Nut)>,
+    /// Icon app đang kéo đổi chỗ: (vị trí trong `nhom`, x của con trỏ theo toạ độ logic). Để vẽ nó bay theo tay.
+    keo_ve: Option<(usize, f32)>,
     re: Option<Nut>,
     nut_cd: Vec<(O, Chon)>,
     re_cd: Option<Chon>,
@@ -536,7 +538,7 @@ impl App {
         let mut nut = Vec::new();
         let xong = self.v.len_cua_so(self.thanh, self.vung, self.ti_le, |v| {
             let mut k = Khung::moi(v, self.c.bang(), self.re, None);
-            thanh::ve(&mut k, self.c.bo_cuc, rong, &self.d);
+            thanh::ve(&mut k, self.c.bo_cuc, rong, &self.d, self.keo_ve);
             nut = k.nut;
         });
         self.nut = nut;
@@ -1575,6 +1577,7 @@ fn main() -> Result<()> {
             ti_le: 1.0,
             ti_le_cd: 1.0,
             nut: Vec::new(),
+            keo_ve: None,
             re: None,
             nut_cd: Vec::new(),
             re_cd: None,
